@@ -1,6 +1,7 @@
 // iPad-style "All Apps": every app A–Z as a grid, or as a list under letter headings, with search.
 // Right-click an app to pin it to the dock or unpin it. The Grid / List choice is saved in stateDir.
 import QtQuick
+import QtQuick.Controls
 import QtQuick.Layouts
 import Quickshell
 import Quickshell.Io
@@ -42,6 +43,9 @@ PanelWindow {
         readonly property color text: "#cdd6f4"
         readonly property color subText: "#a6adc8"
         readonly property color menuBackground: "#f2181825"
+        readonly property color scrollTrack: "#1acdd6f4"
+        readonly property color scrollHandle: "#59cdd6f4"
+        readonly property color scrollHandleHover: "#99cdd6f4"
     }
 
     readonly property var apps: [...DesktopEntries.applications.values]
@@ -121,6 +125,30 @@ PanelWindow {
         id: grab
         windows: [root].concat(root.grabWith)
         onActiveChanged: { if (!active) root.open = false }
+    }
+
+    // Room kept on the right of the grid and list for the scroll bar.
+    readonly property int scrollBarSpace: 18
+
+    component BigScrollBar: ScrollBar {
+        id: bar
+        policy: ScrollBar.AlwaysOn
+        width: 12
+        padding: 0
+        // minimumSize is a fraction of the bar's length; keep the handle at least 48 px tall.
+        minimumSize: Math.min(1, 48 / Math.max(1, height))
+
+        background: Rectangle {
+            implicitWidth: 12
+            radius: 6
+            color: theme.scrollTrack
+        }
+
+        contentItem: Rectangle {
+            implicitWidth: 12
+            radius: 6
+            color: bar.pressed ? theme.accent : (bar.hovered ? theme.scrollHandleHover : theme.scrollHandle)
+        }
     }
 
     component AppMouse: MouseArea {
@@ -317,9 +345,10 @@ PanelWindow {
                 visible: root.gridView
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
-                cellWidth: width / Math.max(1, Math.floor(width / 110))
+                cellWidth: (width - root.scrollBarSpace) / Math.max(1, Math.floor((width - root.scrollBarSpace) / 110))
                 cellHeight: 112
                 model: (root.open && root.gridView) ? root.shownApps : []
+                ScrollBar.vertical: BigScrollBar {}
 
                 delegate: Item {
                     id: cell
@@ -343,11 +372,12 @@ PanelWindow {
                 spacing: 14
                 boundsBehavior: Flickable.StopAtBounds
                 model: (root.open && !root.gridView) ? root.sections : []
+                ScrollBar.vertical: BigScrollBar {}
 
                 delegate: Column {
                     id: section
                     required property var modelData
-                    width: ListView.view.width
+                    width: ListView.view.width - root.scrollBarSpace
                     spacing: 6
 
                     Text {
