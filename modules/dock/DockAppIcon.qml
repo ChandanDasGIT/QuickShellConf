@@ -48,7 +48,10 @@ Item {
     // Removed (e.g. its last window was closed) while the mouse was on its popup.
     Component.onDestruction: if (popupHovered) dock.popupHover = false
 
+    readonly property bool afterPinSeparator: dock.showPinSeparator && index >= dock.pinned.length
+    readonly property int leadingGap: (dock.showPinSeparator && index === dock.pinned.length) ? dock.pinSeparatorBlock : 0
     readonly property real centre: index * (dock.iconSize + dock.iconGap) + dock.iconSize / 2
+        + (afterPinSeparator ? dock.pinSeparatorBlock : 0)
     readonly property real size: dock.iconSize
         + (dock.maxIconSize - dock.iconSize) * dock.magnify * dock.falloff(Math.abs(dock.mouseBaseX - centre))
 
@@ -100,13 +103,31 @@ Item {
     }
     transform: Translate { x: app.slideX }
 
-    width: size * appear
+    width: size * appear + leadingGap
     height: dock.maxIconSize
+
+    Rectangle {
+        visible: app.leadingGap > 0
+        x: Math.floor(dock.separatorWidth / 2)
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: dock.iconSize * 0.125
+        width: 1
+        height: dock.iconSize * 0.75
+        color: theme.divider
+    }
+
+    // The icon's own column, right of the separator gap.
+    Item {
+        id: slot
+        x: app.leadingGap
+        width: app.size * app.appear
+        height: parent.height
+    }
 
     IconImage {
         id: icon
         anchors.bottom: parent.bottom
-        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.horizontalCenter: slot.horizontalCenter
         width: app.size
         height: app.size
         source: dock.iconPathFor(app.entry, app.appId)
@@ -114,6 +135,28 @@ Item {
         opacity: app.appear
         scale: app.appear
         transformOrigin: Item.Bottom
+
+        Rectangle {
+            visible: app.isPinned
+            anchors.top: parent.top
+            anchors.right: parent.right
+            anchors.topMargin: -2
+            anchors.rightMargin: -2
+            width: Math.round(app.size * 0.34)
+            height: width
+            radius: width / 2
+            color: theme.accent
+            border.width: 1
+            border.color: theme.background
+
+            Text {
+                anchors.centerIn: parent
+                text: "\uf08d"
+                font.family: "JetBrainsMono Nerd Font"
+                font.pixelSize: Math.round(parent.width * 0.6)
+                color: theme.background
+            }
+        }
     }
 
     Rectangle {
@@ -124,13 +167,13 @@ Item {
         color: app.focused ? theme.accent : theme.dot
         anchors.top: parent.bottom
         anchors.topMargin: (dock.pad - height) / 2
-        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.horizontalCenter: slot.horizontalCenter
     }
 
     MouseArea {
         id: appMouse
-        anchors.left: parent.left
-        anchors.right: parent.right
+        anchors.left: slot.left
+        anchors.right: slot.right
         anchors.bottom: parent.bottom
         height: app.size
         hoverEnabled: true
@@ -169,7 +212,7 @@ Item {
 
         anchor {
             window: dock
-            item: app
+            item: slot
             edges: Edges.Top
             gravity: Edges.Top
         }

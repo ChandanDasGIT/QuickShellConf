@@ -56,8 +56,11 @@ PanelWindow {
 
     // Layout of the un-magnified row: apps, separator (only when there are apps), All Apps.
     readonly property int separatorBlock: appKeys.length > 0 ? separatorWidth + iconGap : 0
-    readonly property real allAppsCentre: appKeys.length * (iconSize + iconGap) + separatorBlock + iconSize / 2
-    readonly property int baseRowWidth: appKeys.length * (iconSize + iconGap) + separatorBlock + iconSize
+    // Line between pinned apps and running apps that aren't pinned, drawn by the first unpinned app.
+    readonly property bool showPinSeparator: pinned.length > 0 && appKeys.length > pinned.length
+    readonly property int pinSeparatorBlock: showPinSeparator ? separatorWidth + iconGap : 0
+    readonly property real allAppsCentre: appKeys.length * (iconSize + iconGap) + pinSeparatorBlock + separatorBlock + iconSize / 2
+    readonly property int baseRowWidth: appKeys.length * (iconSize + iconGap) + pinSeparatorBlock + separatorBlock + iconSize
     readonly property int baseDockWidth: Math.max(minDockWidth, baseRowWidth + 2 * pad)
     readonly property int dockHeight: iconSize + 2 * pad
     // cursor x in the un-magnified row's coordinates, so icon centres stay fixed while sizes change
