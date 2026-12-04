@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Shell Settings
+Comment=Turn Quickshell components on or off and set their shortcuts
+Exec=qs ipc call settings toggle
+Icon=@ICON@
+Categories=Utility;
+Keywords=quickshell;settings;shortcuts;dock;bar;
+Terminal=false

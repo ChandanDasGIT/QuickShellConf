@@ -1,0 +1,4 @@
+singleton ShellSettings 1.0 ShellSettings.qml
+Settings 1.0 Settings.qml
+ComponentsPage 1.0 ComponentsPage.qml
+ShortcutsPage 1.0 ShortcutsPage.qml

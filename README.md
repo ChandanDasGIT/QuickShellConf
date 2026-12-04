@@ -13,7 +13,8 @@ My [Quickshell](https://quickshell.org) setup for Hyprland, used on Fedora and A
 | **Wallpaper selector** | Card carousel of wallpapers, grouped into themes by folder |
 | **Workspace picker** | Grid of workspaces with window shelf; swap workspaces' contents |
 | **Virtual keyboard** | On-screen keyboard that types through ydotool |
-| **Dock** | macOS-style app dock: pinned and running apps, magnification, window previews on hover, right-click to pin or close. All Apps button opens an A–Z grid or list of every app, with search and pinning. Hidden until the mouse rests on the bottom screen edge. Pins and the All Apps view are saved in `~/.local/state/quickshell/` |
+| **Dock** | macOS-style app dock: pinned and running apps, magnification, right-click to pin or unpin, window thumbnails on hover (click to focus, ✕ to close). All Apps button opens an A–Z grid or list of every app, with search and pinning. Hidden until the mouse rests on the bottom screen edge. Pins and the All Apps view are saved in `~/.local/state/quickshell/` |
+| **Shell Settings** | App to turn components on or off and record their shortcuts |
 
 ## Install Quickshell
 
@@ -58,23 +59,24 @@ sudo dnf install -y \
 
 ## Setup
 
+- **Shell Settings:** run `./install.sh` once. It adds "Shell Settings" to your launcher and connects its shortcuts to Hyprland (it asks before changing `hyprland.lua`). `./install.sh --remove` undoes it.
 - **Wallpapers:** put them in `~/Pictures/Wallpapers/`. Each sub-folder is a theme.
 - **File search:** folders to skip go in `modules/SearchFiles/exclusions`, file extensions to show go in `modules/SearchFiles/filter`. Folders are always shown.
 - **Virtual keyboard:** needs the ydotool daemon running. See [YDoTool.txt](YDoTool.txt).
 
 ## Keybindings
 
-Hyprland bindings (`hyprland.lua`):
+Set them in Shell Settings → Shortcuts. They are saved to `~/.config/hypr/quickshell-binds.lua`. Defaults:
 
-```lua
--- QUICKSHELL bindings
-hl.bind(mainMod .. " + TAB", hl.dsp.exec_cmd("qs ipc call dock toggle"))
-hl.bind(mainMod .. " + Space", hl.dsp.exec_cmd("qs ipc call applauncher toggle"))
-hl.bind(mainMod .. " + N", hl.dsp.exec_cmd("qs ipc call notifications toggle"))
-hl.bind(mainMod .. " + W", hl.dsp.exec_cmd("qs ipc call workspaces toggle"))
-hl.bind(ctrlMod .. " + SHIFT + Space", hl.dsp.exec_cmd("quickshell ipc call fileSearch toggle"))
-hl.bind(ctrlMod .. " + SHIFT + W", hl.dsp.exec_cmd("qs ipc call wallpaperSelector toggle"))
-```
+| Keys | Opens |
+|---|---|
+| Super + Tab | Dock |
+| Super + Space | App launcher |
+| Super + N | Notification centre |
+| Super + W | Workspace picker |
+| Ctrl + Shift + Space | File search |
+| Ctrl + Shift + W | Wallpaper selector |
+| Super + X | Notes popup |
 
 Every IPC target, called with `qs ipc call <target> toggle`:
 
@@ -88,21 +90,25 @@ Every IPC target, called with `qs ipc call <target> toggle`:
 | `notes` | Notes popup |
 | `virtualKeyboard` | Virtual keyboard |
 | `dock` | Dock (show / hide) |
+| `settings` | Shell Settings |
 
 ## Layout
 
 ```
 ~/.config/quickshell/
-├── shell.qml                 # Entry point, loads every module
+├── shell.qml                 # Entry point, loads the modules switched on in Shell Settings
+├── install.sh                # Installs Shell Settings (launcher entry, Hyprland shortcuts)
+├── install/                  # Desktop file, icon and default shortcuts used by install.sh
 ├── YDoTool.txt               # ydotool setup for the virtual keyboard
 └── modules/
     ├── applauncher/          # App launcher
     ├── bar/                  # Bar, its sections and popups (Network, Bluetooth, SysUtil, Notes, Tray, ...)
     │   ├── Notes/            # Notes tabs (every .txt file is a tab)
     │   └── cava/             # cava config for the bar visualiser
-    ├── dock/                 # Dock
+    ├── dock/                 # Dock and All Apps
     ├── notifications/        # Notification daemon
     ├── SearchFiles/          # File search, its exclusions and filter lists
+    ├── settings/             # Shell Settings app
     ├── virtualkeyboard/      # On-screen keyboard
     ├── wallpaper/            # Wallpaper service, selector and reveal shader
     └── workspace/            # Workspace picker, swap and window shelf
