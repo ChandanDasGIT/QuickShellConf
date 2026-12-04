@@ -15,91 +15,6 @@ RowLayout {
 
     readonly property string nerdFontFamily: "JetBrainsMono Nerd Font"
 
-
-    // ---- Workspace Window Screencopy Preview Popup ----
-    component WorkspaceLivePreview: PopupWindow {
-        id: previewPopup
-        property var workspaceData: null
-        property Item anchorItem: null
-        property bool isHovered: false
-
-        visible: isHovered && workspaceData && workspaceData.toplevels && workspaceData.toplevels.values.length > 0
-
-        anchor {
-            item: anchorItem
-            edges: Edges.Bottom | Edges.Left
-            gravity: Edges.Bottom | Edges.Right
-            margins.top: 8
-        }
-
-        // Adjust popup dimensions dynamically to accommodate multiple window previews side-by-side
-        implicitWidth: previewContainer.implicitWidth + 16
-        implicitHeight: 165
-        color: "transparent"
-
-        Rectangle {
-            anchors.fill: parent
-            radius: 12
-            color: Theme.background
-            border.color: Theme.border
-            border.width: 1
-            clip: true
-
-            Row {
-                id: previewContainer
-                anchors.centerIn: parent
-                spacing: 8
-
-                Repeater {
-                    model: (previewPopup.workspaceData && previewPopup.workspaceData.toplevels)
-                    ? previewPopup.workspaceData.toplevels.values.filter(function(t) {
-                        return t.wayland != null;
-                    })
-                    : []
-
-                    Rectangle {
-                        id: windowCard
-                        required property var modelData
-
-                        width: 200
-                        height: 145
-                        radius: 8
-                        color: Theme.windowSurface
-                        border.color: modelData.activated ? Theme.accent : "transparent"
-                        border.width: 1
-                        clip: true
-
-                        Column {
-                            anchors.fill: parent
-                            anchors.margins: 6
-                            spacing: 4
-
-                            // Live screencopy frame
-                            ScreencopyView {
-                                width: parent.width
-                                height: parent.height - titleText.implicitHeight - 6
-                                captureSource: previewPopup.isHovered ? modelData.wayland : null
-                                live: previewPopup.isHovered
-                                paintCursor: false
-                            }
-
-                            // Window title bar
-                            Text {
-                                id: titleText
-                                width: parent.width
-                                text: modelData.title || "Window"
-                                color: Theme.textColor
-                                font.pixelSize: 10
-                                elide: Text.ElideRight
-                                horizontalAlignment: Text.AlignHCenter
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
     // ---- Workspaces ----
     RowLayout {
         id: workspaceBar
@@ -241,13 +156,6 @@ RowLayout {
                                 radius: 1
                                 color: "#FFFFFF"
                                 visible: wsDelegate.hasWindows
-                            }
-
-                            // Live preview popup anchored to the icon
-                            WorkspaceLivePreview {
-                                anchorItem: wsDelegate
-                                workspaceData: wsDelegate.modelData
-                                isHovered: wsDelegate.isHovered
                             }
 
                             MouseArea {

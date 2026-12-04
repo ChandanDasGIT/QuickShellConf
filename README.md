@@ -6,14 +6,14 @@ My [Quickshell](https://quickshell.org) setup for Hyprland, used on Fedora and A
 
 | Module | What it does |
 |---|---|
-| **Bar** | Workspaces with live window previews, cava visualiser, clock and calendar (opens Merkuro), network speed, Wi-Fi with hotspot settings, Bluetooth, CPU / RAM / GPU stats, fan speed, volume (opens pavucontrol), system tray, Notes popup |
+| **Bar** | Workspaces, cava visualiser, clock and calendar (opens Merkuro), network speed, Wi-Fi with hotspot settings, Bluetooth, CPU / RAM / GPU stats, fan speed, volume (opens pavucontrol), system tray, Notes popup |
 | **App launcher** | Fuzzy app search with recently used apps |
 | **Notifications** | Notification daemon (replaces swaync) |
 | **File search** | Spotlight-style search over home and mounted drives, filterable by folders, music, video and documents |
 | **Wallpaper selector** | Card carousel of wallpapers, grouped into themes by folder |
 | **Workspace picker** | Grid of workspaces with window shelf; swap workspaces' contents |
 | **Virtual keyboard** | On-screen keyboard that types through ydotool |
-| **Dock** | Per-workspace app dock (included, but switched off in `shell.qml`) |
+| **Dock** | macOS-style app dock: pinned and running apps, magnification, window previews on hover, right-click to pin or close. All Apps button opens an A–Z grid or list of every app, with search and pinning. Hidden until the mouse rests on the bottom screen edge. Pins and the All Apps view are saved in `~/.local/state/quickshell/` |
 
 ## Install Quickshell
 
@@ -87,7 +87,7 @@ Every IPC target, called with `qs ipc call <target> toggle`:
 | `workspaces` | Workspace picker |
 | `notes` | Notes popup |
 | `virtualKeyboard` | Virtual keyboard |
-| `dock` | Dock (only when enabled in `shell.qml`) |
+| `dock` | Dock (show / hide) |
 
 ## Layout
 

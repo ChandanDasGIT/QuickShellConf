@@ -13,7 +13,7 @@ ShellRoot {
     readonly property var _wallpaperInit: Wallpaper.currentPath
     readonly property var _wsPickerInit: WorkspacePicker.pickerVisible
 
-    //Dock {}
+    AppDock {}
     Bar {}
     AppLauncher {}
     Notifications {}

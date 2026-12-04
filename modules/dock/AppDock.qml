@@ -1,0 +1,370 @@
+// macOS-style dock: pinned apps first, then running apps that are not pinned, then All Apps.
+// Each app is a DockAppIcon; the All Apps icon is AllAppsButton.
+// Hidden until the mouse rests on the bottom screen edge (or Super+Tab via IPC "dock").
+// Right-click an app to pin or unpin it. Pins live in $XDG_STATE_HOME/quickshell/dock-pinned.json
+// (default ~/.local/state).
+import QtQuick
+import QtQuick.Effects
+import Quickshell
+import Quickshell.Io
+import Quickshell.Wayland
+import Quickshell.Hyprland
+import Quickshell.Widgets
+
+PanelWindow {
+    id: dock
+
+    readonly property int iconSize: 48
+    readonly property int maxIconSize: 80
+    readonly property int iconGap: 6
+    readonly property int separatorWidth: 9
+    readonly property int pad: 8
+    readonly property int edgeGap: 6
+    readonly property int minDockWidth: 160
+    readonly property real magnifyRange: 2.5 * (iconSize + iconGap)
+    readonly property int revealDelay: 150
+    readonly property int hideDelay: 400
+
+    readonly property string pinDir: (Quickshell.env("XDG_STATE_HOME") || (Quickshell.env("HOME") + "/.local/state")) + "/quickshell"
+    readonly property string pinPath: pinDir + "/dock-pinned.json"
+
+    property var pinned: []
+    property bool forcedOpen: false
+    property bool hoverOpen: false
+    // True while the mouse is over a window-preview popup (a separate surface from the dock).
+    property bool popupHover: false
+    // Set after a window is closed from a thumbnail: the dock stays shown until the mouse
+    // comes back onto it (and then hides normally) or holdTimer runs out.
+    property bool holdOpen: false
+    // Icons appearing during startup don't animate in.
+    property bool animateChanges: false
+    readonly property bool revealed: forcedOpen || hoverOpen
+    readonly property bool mouseInside: hover.hovered
+
+    readonly property real magnify: contentRoot.magnify
+
+    readonly property var appKeys: {
+        const keys = pinned.slice();
+        const list = Hyprland.toplevels.values;
+        for (let i = 0; i < list.length; i++) {
+            if (!onNormalWorkspace(list[i])) continue;
+            const k = keyFor(list[i]);
+            if (k && keys.indexOf(k) === -1) keys.push(k);
+        }
+        return keys;
+    }
+
+    // Layout of the un-magnified row: apps, separator (only when there are apps), All Apps.
+    readonly property int separatorBlock: appKeys.length > 0 ? separatorWidth + iconGap : 0
+    readonly property real allAppsCentre: appKeys.length * (iconSize + iconGap) + separatorBlock + iconSize / 2
+    readonly property int baseRowWidth: appKeys.length * (iconSize + iconGap) + separatorBlock + iconSize
+    readonly property int baseDockWidth: Math.max(minDockWidth, baseRowWidth + 2 * pad)
+    readonly property int dockHeight: iconSize + 2 * pad
+    // cursor x in the un-magnified row's coordinates, so icon centres stay fixed while sizes change
+    readonly property real liveMouseBaseX: hover.point.position.x - (width - baseRowWidth) / 2
+    property real lastMouseBaseX: 0
+    onLiveMouseBaseXChanged: if (mouseInside) lastMouseBaseX = liveMouseBaseX
+    // While the mouse is on a preview popup the icons keep the sizes they had when it left the dock.
+    readonly property real mouseBaseX: mouseInside ? liveMouseBaseX : lastMouseBaseX
+
+    anchors.bottom: true
+    exclusionMode: ExclusionMode.Ignore
+    color: "transparent"
+    WlrLayershell.layer: WlrLayer.Top
+    WlrLayershell.namespace: "quickshell-dock"
+    WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
+
+    implicitWidth: baseDockWidth + 4 * (maxIconSize - iconSize) + 2 * pad
+    implicitHeight: edgeGap + dockHeight + (maxIconSize - iconSize) + 8
+
+    mask: Region { item: dock.revealed ? hitArea : triggerStrip }
+
+    readonly property QtObject theme: QtObject {
+        readonly property color background: "#d91a1a2e"
+        readonly property color popupBackground: "#f2181825"
+        readonly property color border: "#26cdd6f4"
+        readonly property color accent: "#89b4fa"
+        readonly property color dot: "#a6adc8"
+        readonly property color text: "#cdd6f4"
+        readonly property color hover: "#5545475a"
+        readonly property color divider: "#40ffffff"
+        readonly property color closeIdle: "#cc1e1e2e"
+        readonly property color closeHover: "#e64553"
+    }
+
+    function entryFor(appId) {
+        if (!appId) return null;
+        return DesktopEntries.byId(appId) || DesktopEntries.heuristicLookup(appId) || null;
+    }
+
+    function keyFor(toplevel) {
+        const appId = toplevel.wayland ? toplevel.wayland.appId : "";
+        const entry = entryFor(appId);
+        return entry ? entry.id : appId;
+    }
+
+    function windowsFor(key) {
+        return Hyprland.toplevels.values.filter(t => onNormalWorkspace(t) && keyFor(t) === key);
+    }
+
+    // Special workspaces have negative ids.
+    function onNormalWorkspace(t) {
+        return t.wayland != null && t.workspace != null && t.workspace.id >= 0;
+    }
+
+    function falloff(d) {
+        if (d >= magnifyRange) return 0;
+        const c = Math.cos(Math.PI / 2 * d / magnifyRange);
+        return c * c;
+    }
+
+    function iconPathFor(entry, appId) {
+        const candidates = [];
+        if (entry && entry.icon) candidates.push(entry.icon);
+        if (appId) {
+            candidates.push(appId, appId.toLowerCase());
+            if (appId.indexOf(".") !== -1) {
+                const tail = appId.split(".").pop();
+                candidates.push(tail, tail.toLowerCase());
+            }
+        }
+        for (let i = 0; i < candidates.length; i++) {
+            const path = Quickshell.iconPath(candidates[i], true);
+            if (path.length > 0) return path;
+        }
+        return Quickshell.iconPath("application-x-executable", true) || Quickshell.iconPath("image-missing", true);
+    }
+
+    function focusWindow(t) {
+        const addr = "0x" + t.address;
+        if (Hyprland.usingLua) {
+            Hyprland.dispatch("hl.dsp.focus({ window = \"address:" + addr + "\" })");
+        } else {
+            Hyprland.dispatch("focuswindow address:" + addr);
+        }
+    }
+
+    // Not running: launch. Running: focus it, or cycle to its next window if already focused.
+    function activateApp(entry, windows) {
+        if (windows.length === 0) {
+            if (entry) entry.execute();
+            return;
+        }
+        const i = windows.findIndex(w => w.activated);
+        focusWindow(windows[(i + 1) % windows.length]);
+    }
+
+    function togglePin(key) {
+        const p = pinned.slice();
+        const i = p.indexOf(key);
+        if (i === -1) p.push(key); else p.splice(i, 1);
+        pinned = p;
+        mkdirProc.running = true;
+    }
+
+    function hideNow() {
+        forcedOpen = false;
+        hoverOpen = false;
+        holdOpen = false;
+    }
+
+    function holdAfterClose() {
+        holdOpen = true;
+        hideTimer.stop();
+        holdTimer.restart();
+    }
+
+    onMouseInsideChanged: {
+        if (mouseInside) {
+            hideTimer.stop();
+            holdOpen = false;
+            holdTimer.stop();
+            if (!revealed) revealTimer.restart();
+        } else {
+            revealTimer.stop();
+            if (hoverOpen && !popupHover) hideTimer.restart();
+        }
+    }
+
+    onPopupHoverChanged: {
+        if (popupHover) hideTimer.stop();
+        else if (hoverOpen && !mouseInside) hideTimer.restart();
+    }
+
+    Timer {
+        id: revealTimer
+        interval: dock.revealDelay
+        onTriggered: if (dock.mouseInside) dock.hoverOpen = true
+    }
+
+    Timer {
+        id: hideTimer
+        interval: dock.hideDelay
+        onTriggered: if (!dock.mouseInside && !dock.popupHover && !dock.holdOpen) dock.hoverOpen = false
+    }
+
+    Timer {
+        id: holdTimer
+        interval: 3000
+        onTriggered: {
+            dock.holdOpen = false;
+            if (dock.hoverOpen && !dock.mouseInside && !dock.popupHover) hideTimer.restart();
+        }
+    }
+
+    Timer {
+        running: true
+        interval: 1500
+        onTriggered: dock.animateChanges = true
+    }
+
+    FileView {
+        id: pinFile
+        path: dock.pinPath
+        printErrors: false
+        onLoaded: {
+            const raw = text().trim();
+            if (raw === "") { dock.pinned = []; return; }
+            try {
+                const v = JSON.parse(raw);
+                dock.pinned = Array.isArray(v) ? v.filter(k => typeof k === "string" && k !== "") : [];
+            } catch (e) {
+                console.warn("AppDock: cannot parse " + path + ": " + e);
+            }
+        }
+        onLoadFailed: error => {
+            if (error !== FileViewError.FileNotFound)
+                console.warn("AppDock: cannot read " + path + " (error " + error + ")");
+        }
+    }
+
+    // Saves the pins once the state folder exists.
+    Process {
+        id: mkdirProc
+        command: ["mkdir", "-p", dock.pinDir]
+        onExited: pinFile.setText(JSON.stringify(dock.pinned, null, 2) + "\n")
+    }
+
+    AllApps {
+        id: allApps
+        pinned: dock.pinned
+        grabWith: [dock]
+        stateDir: dock.pinDir
+        onPinToggled: appId => dock.togglePin(appId)
+    }
+
+    IpcHandler {
+        target: "dock"
+
+        function toggle(): void {
+            if (dock.revealed) dock.hideNow(); else dock.forcedOpen = true;
+        }
+
+        function show(): void {
+            dock.forcedOpen = true;
+        }
+
+        function hide(): void {
+            dock.hideNow();
+        }
+    }
+
+    Item {
+        id: contentRoot
+        anchors.fill: parent
+
+        property real magnify: ((dock.mouseInside || dock.popupHover) && dock.revealed) ? 1 : 0
+        Behavior on magnify { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+
+        HoverHandler { id: hover }
+
+        // Input area while the dock is shown: the dock, the gap below it, and the
+        // room above it that magnified icons grow into while hovered.
+        Item {
+            id: hitArea
+            x: dockBg.x
+            width: dockBg.width
+            height: dock.edgeGap + dock.dockHeight + ((dock.mouseInside || dock.popupHover) ? dock.maxIconSize - dock.iconSize : 0)
+            anchors.bottom: parent.bottom
+        }
+
+        // Input area while hidden: a thin strip on the screen edge.
+        Item {
+            id: triggerStrip
+            width: dock.baseDockWidth
+            height: 2
+            anchors.bottom: parent.bottom
+            anchors.horizontalCenter: parent.horizontalCenter
+        }
+
+        Item {
+            id: slider
+            anchors.fill: parent
+
+            property real offset: dock.revealed ? 0 : dock.dockHeight + dock.edgeGap + 4
+            Behavior on offset { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
+            transform: Translate { y: slider.offset }
+
+            Rectangle {
+                id: dockBg
+                anchors.bottom: parent.bottom
+                anchors.bottomMargin: dock.edgeGap
+                anchors.horizontalCenter: parent.horizontalCenter
+                width: Math.max(dock.minDockWidth, iconRow.width + 2 * dock.pad)
+                height: dock.dockHeight
+                radius: 18
+                color: theme.background
+                border.width: 1
+                border.color: theme.border
+
+                layer.enabled: true
+                layer.effect: MultiEffect {
+                    shadowEnabled: true
+                    shadowColor: "#80000000"
+                    shadowBlur: 0.6
+                    shadowVerticalOffset: 4
+                    shadowOpacity: 0.5
+                }
+            }
+
+            Row {
+                id: iconRow
+                anchors.bottom: dockBg.bottom
+                anchors.bottomMargin: dock.pad
+                anchors.horizontalCenter: dockBg.horizontalCenter
+                spacing: dock.iconGap
+
+                // Child components have their own `dock` property, so `dock: dock` there would bind to itself.
+                readonly property var dockWindow: dock
+                readonly property var allAppsWindow: allApps
+
+                Repeater {
+                    model: ScriptModel { values: dock.appKeys }
+
+                    delegate: DockAppIcon { dock: iconRow.dockWindow }
+                }
+
+                // Separator between the apps and All Apps.
+                Item {
+                    visible: dock.appKeys.length > 0
+                    width: dock.separatorWidth
+                    height: dock.maxIconSize
+
+                    Rectangle {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        anchors.bottom: parent.bottom
+                        anchors.bottomMargin: dock.iconSize * 0.125
+                        width: 1
+                        height: dock.iconSize * 0.75
+                        color: theme.divider
+                    }
+                }
+
+                AllAppsButton {
+                    dock: iconRow.dockWindow
+                    allApps: iconRow.allAppsWindow
+                }
+            }
+        }
+    }
+}
