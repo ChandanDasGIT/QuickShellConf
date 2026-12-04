@@ -95,10 +95,11 @@ Scope {
             .filter(d => !root.excludedNames.some(n => d.name.toLowerCase().includes(n.toLowerCase())));
     }
 
-    // Apps with a word starting with q; full-name prefix matches first
+    // Apps with a word starting with q; full-name prefix matches first.
+    // Words also break at camelCase and - _ . so "manga" finds "ProjectManga".
     function matchApps(apps, q) {
         const matched = apps.filter(d => {
-            const words = d.name.toLowerCase().split(/\s+/);
+            const words = d.name.replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase().split(/[\s\-_.]+/);
             return words.some(w => w.startsWith(q));
         });
         matched.sort((a, b) => {

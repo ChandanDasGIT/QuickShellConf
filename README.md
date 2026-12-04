@@ -1,0 +1,109 @@
+# QuickShellConf
+
+My [Quickshell](https://quickshell.org) setup for Hyprland, used on Fedora and Arch.
+
+## Features
+
+| Module | What it does |
+|---|---|
+| **Bar** | Workspaces with live window previews, cava visualiser, clock and calendar (opens Merkuro), network speed, Wi-Fi with hotspot settings, Bluetooth, CPU / RAM / GPU stats, fan speed, volume (opens pavucontrol), system tray, Notes popup |
+| **App launcher** | Fuzzy app search with recently used apps |
+| **Notifications** | Notification daemon (replaces swaync) |
+| **File search** | Spotlight-style search over home and mounted drives, filterable by folders, music, video and documents |
+| **Wallpaper selector** | Card carousel of wallpapers, grouped into themes by folder |
+| **Workspace picker** | Grid of workspaces with window shelf; swap workspaces' contents |
+| **Virtual keyboard** | On-screen keyboard that types through ydotool |
+| **Dock** | Per-workspace app dock (included, but switched off in `shell.qml`) |
+
+## Install Quickshell
+
+**Arch**
+
+```sh
+yay -S quickshell-git
+```
+
+**Fedora**
+
+```sh
+sudo dnf copr enable -y solopasha/hyprland
+sudo dnf install -y quickshell
+```
+
+## Required packages
+
+**Arch**
+
+```sh
+sudo pacman -S --needed \
+    quickshell qt6-5compat qt6-declarative qt6-wayland qt6-imageformats \
+    ttf-jetbrains-mono-nerd papirus-icon-theme \
+    pipewire wireplumber ydotool upower \
+    cava playerctl pavucontrol jq fd fzf xdg-utils merkuro
+```
+
+**Fedora**
+
+```sh
+# Nerd Fonts repo
+sudo dnf copr enable -y che/nerd-fonts
+
+sudo dnf install -y \
+    quickshell \
+    qt6-qt5compat qt6-qtdeclarative qt6-qtwayland qt6-qtimageformats \
+    nerd-fonts-JetBrainsMono papirus-icon-theme \
+    pipewire wireplumber ydotool upower \
+    cava playerctl pavucontrol jq fd-find fzf xdg-utils merkuro
+```
+
+## Setup
+
+- **Wallpapers:** put them in `~/Pictures/Wallpapers/`. Each sub-folder is a theme.
+- **File search:** folders to skip go in `modules/SearchFiles/exclusions`, file extensions to show go in `modules/SearchFiles/filter`. Folders are always shown.
+- **Virtual keyboard:** needs the ydotool daemon running. See [YDoTool.txt](YDoTool.txt).
+
+## Keybindings
+
+Hyprland bindings (`hyprland.lua`):
+
+```lua
+-- QUICKSHELL bindings
+hl.bind(mainMod .. " + TAB", hl.dsp.exec_cmd("qs ipc call dock toggle"))
+hl.bind(mainMod .. " + Space", hl.dsp.exec_cmd("qs ipc call applauncher toggle"))
+hl.bind(mainMod .. " + N", hl.dsp.exec_cmd("qs ipc call notifications toggle"))
+hl.bind(mainMod .. " + W", hl.dsp.exec_cmd("qs ipc call workspaces toggle"))
+hl.bind(ctrlMod .. " + SHIFT + Space", hl.dsp.exec_cmd("quickshell ipc call fileSearch toggle"))
+hl.bind(ctrlMod .. " + SHIFT + W", hl.dsp.exec_cmd("qs ipc call wallpaperSelector toggle"))
+```
+
+Every IPC target, called with `qs ipc call <target> toggle`:
+
+| Target | Opens |
+|---|---|
+| `applauncher` | App launcher |
+| `notifications` | Notification centre |
+| `fileSearch` | File search |
+| `wallpaperSelector` | Wallpaper selector |
+| `workspaces` | Workspace picker |
+| `notes` | Notes popup |
+| `virtualKeyboard` | Virtual keyboard |
+| `dock` | Dock (only when enabled in `shell.qml`) |
+
+## Layout
+
+```
+~/.config/quickshell/
+├── shell.qml                 # Entry point, loads every module
+├── YDoTool.txt               # ydotool setup for the virtual keyboard
+└── modules/
+    ├── applauncher/          # App launcher
+    ├── bar/                  # Bar, its sections and popups (Network, Bluetooth, SysUtil, Notes, Tray, ...)
+    │   ├── Notes/            # Notes tabs (every .txt file is a tab)
+    │   └── cava/             # cava config for the bar visualiser
+    ├── dock/                 # Dock
+    ├── notifications/        # Notification daemon
+    ├── SearchFiles/          # File search, its exclusions and filter lists
+    ├── virtualkeyboard/      # On-screen keyboard
+    ├── wallpaper/            # Wallpaper service, selector and reveal shader
+    └── workspace/            # Workspace picker, swap and window shelf
+```
