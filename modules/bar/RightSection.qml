@@ -11,6 +11,7 @@ import Quickshell.Services.SystemTray
 import Quickshell.DBusMenu
 import "../wallpaper"
 import "../workspace"
+import "components"
 
 Item {
     id: rightBar
@@ -201,8 +202,8 @@ Item {
             icon: muted || vol === 0 ? "\uf6a9" : (vol > 0.66 ? "\uf028" : (vol > 0.33 ? "\uf027" : "\uf026"))
             label: sink ? Math.round(vol * 100) + "%" : "--"
 
-            // Toggle audio mixer on left click
-            onClicked: pavucontrolProc.running = !pavucontrolProc.running
+            // Left click opens the audio popup
+            onClicked: audioMixer.toggle()
 
             // Mouse wheel controls for volume adjustment
             MouseArea {
@@ -223,9 +224,15 @@ Item {
                             audioSegment.sink.audio.muted = !audioSegment.sink.audio.muted;
                         }
                     } else {
-                        pavucontrolProc.running = !pavucontrolProc.running;
+                        audioMixer.toggle();
                     }
                 }
+            }
+
+            AudioMixer {
+                id: audioMixer
+                anchorItem: audioSegment
+                onOpenAdvanced: pavucontrolProc.running = true
             }
         }
 

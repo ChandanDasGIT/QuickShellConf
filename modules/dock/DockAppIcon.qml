@@ -1,10 +1,10 @@
 // One app in the dock: icon, running dot, magnification, add / reorder animation,
-// left-click to open or focus, right-click to pin or unpin, and the hover popup
-// with a live thumbnail per window (click to focus, × to close).
+// left-click to open or focus, right-click to pin or unpin, drag to reorder pins (or drag a
+// running app into the pinned group to pin it), and the hover popup with a live thumbnail
+// per window (click to focus, × to close).
 import QtQuick
 import Quickshell
 import Quickshell.Wayland
-import Quickshell.Widgets
 
 Item {
     id: app
@@ -19,7 +19,11 @@ Item {
     readonly property var windows: dock.windowsFor(key)
     readonly property bool running: windows.length > 0
     readonly property bool focused: windows.some(w => w.activated)
-    readonly property bool isPinned: dock.pinned.indexOf(key) !== -1
+    // While dragging this follows the live order, so the badge shows where the drop will pin.
+    readonly property bool isPinned: dock.shownPins.indexOf(key) !== -1
+    readonly property bool dragging: dock.dragKey === key
+    // Keeps the dragged icon under the pointer as the row reorders around it.
+    readonly property real dragOffset: dock.dragPointerRowX - (x + slot.x + slot.width / 2)
     readonly property string appId: running ? windows[0].wayland.appId : key
     readonly property string label: entry ? entry.name : appId
     readonly property bool hovered: appMouse.containsMouse
@@ -28,7 +32,7 @@ Item {
     // Preview: shown after the mouse rests on the icon, kept while the mouse
     // is on the icon or the popup, with a short grace to cross between them.
     property bool previewReady: false
-    readonly property bool showPreview: previewReady && dock.revealed
+    readonly property bool showPreview: previewReady && dock.revealed && dock.dragKey === ""
         && (hovered || popupHovered || previewGrace.running)
 
     function updatePreview() {
@@ -48,8 +52,8 @@ Item {
     // Removed (e.g. its last window was closed) while the mouse was on its popup.
     Component.onDestruction: if (popupHovered) dock.popupHover = false
 
-    readonly property bool afterPinSeparator: dock.showPinSeparator && index >= dock.pinned.length
-    readonly property int leadingGap: (dock.showPinSeparator && index === dock.pinned.length) ? dock.pinSeparatorBlock : 0
+    readonly property bool afterPinSeparator: dock.showPinSeparator && index >= dock.shownPins.length
+    readonly property int leadingGap: (dock.showPinSeparator && index === dock.shownPins.length) ? dock.pinSeparatorBlock : 0
     readonly property real centre: index * (dock.iconSize + dock.iconGap) + dock.iconSize / 2
         + (afterPinSeparator ? dock.pinSeparatorBlock : 0)
     readonly property real size: dock.iconSize
@@ -82,7 +86,7 @@ Item {
         slideExpire.restart();
     }
     onXChanged: {
-        if (!slidePending) return;
+        if (!slidePending || dragging) return;
         slidePending = false;
         slideAnim.stop();
         slideX = oldX - x + slideX;
@@ -101,7 +105,8 @@ Item {
         duration: 260
         easing.type: Easing.OutCubic
     }
-    transform: Translate { x: app.slideX }
+    transform: Translate { x: app.dragging ? app.dragOffset : app.slideX }
+    z: dragging ? 10 : 0
 
     width: size * appear + leadingGap
     height: dock.maxIconSize
@@ -124,17 +129,23 @@ Item {
         height: parent.height
     }
 
-    IconImage {
+    // Decoded once at the largest size: a sourceSize that follows the magnified size
+    // would reload (and blank) the icon on every mouse move.
+    Image {
         id: icon
         anchors.bottom: parent.bottom
         anchors.horizontalCenter: slot.horizontalCenter
         width: app.size
         height: app.size
+        sourceSize: Qt.size(dock.maxIconSize, dock.maxIconSize)
+        fillMode: Image.PreserveAspectFit
         source: dock.iconPathFor(app.entry, app.appId)
         asynchronous: true
         opacity: app.appear
-        scale: app.appear
+        scale: app.appear * (app.dragging ? 1.1 : 1)
         transformOrigin: Item.Bottom
+        anchors.bottomMargin: app.dragging ? 6 : 0
+        Behavior on anchors.bottomMargin { NumberAnimation { duration: 120 } }
 
         Rectangle {
             visible: app.isPinned
@@ -179,12 +190,46 @@ Item {
         hoverEnabled: true
         cursorShape: Qt.PointingHandCursor
         acceptedButtons: Qt.LeftButton | Qt.RightButton
-        onPressed: mouse => {
-            if (mouse.button === Qt.RightButton && (app.entry || app.isPinned))
-                dock.togglePin(app.key);
+
+        property real pressX: 0
+        property bool dragged: false
+
+        function rowX(mouse) {
+            return mapToItem(app.parent, mouse.x, 0).x;
         }
+
+        onPressed: mouse => {
+            dragged = false;
+            if (mouse.button === Qt.RightButton) {
+                if (app.entry || app.isPinned) dock.togglePin(app.key);
+                return;
+            }
+            pressX = rowX(mouse);
+        }
+        onPositionChanged: mouse => {
+            if (!(mouse.buttons & Qt.LeftButton)) return;
+            const x = rowX(mouse);
+            if (!dragged) {
+                // Only pinned apps, or apps that can be pinned, can be dragged.
+                if (Math.abs(x - pressX) < 6 || !(app.isPinned || app.entry)) return;
+                dragged = true;
+                app.previewReady = false;
+                dock.startDrag(app.key);
+            }
+            dock.dragPointerRowX = x;
+            dock.updateDrag(x - (app.parent.width - dock.baseRowWidth) / 2);
+        }
+        onReleased: mouse => {
+            if (mouse.button !== Qt.LeftButton || !dragged) return;
+            // Settle from where it was dropped into its slot.
+            slideAnim.stop();
+            app.slideX = app.dragOffset;
+            dock.endDrag();
+            slideAnim.start();
+        }
+        onCanceled: if (dragged) dock.endDrag()
         onClicked: mouse => {
-            if (mouse.button !== Qt.LeftButton) return;
+            if (mouse.button !== Qt.LeftButton || dragged) return;
             app.previewReady = false;
             dock.activateApp(app.entry, app.windows);
         }

@@ -4,6 +4,7 @@ import Quickshell.Io
 import Quickshell.Hyprland
 import QtQuick.Controls
 import "."
+import "components"
 
 Row {
     spacing: 10

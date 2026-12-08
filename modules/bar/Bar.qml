@@ -4,6 +4,7 @@ import Quickshell
 import Quickshell.Wayland
 import Quickshell.Hyprland
 import "."
+import "components"
 
 PanelWindow {
     id: bar

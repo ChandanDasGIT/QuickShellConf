@@ -36,6 +36,13 @@ PanelWindow {
     // Set after a window is closed from a thumbnail: the dock stays shown until the mouse
     // comes back onto it (and then hides normally) or holdTimer runs out.
     property bool holdOpen: false
+
+    // Dragging an icon: dragOrder is the live pin order shown while dragging (null otherwise);
+    // it becomes the real pin order on drop.
+    property string dragKey: ""
+    property var dragOrder: null
+    property real dragPointerRowX: 0
+    readonly property var shownPins: dragOrder !== null ? dragOrder : pinned
     // Icons appearing during startup don't animate in.
     property bool animateChanges: false
     readonly property bool revealed: forcedOpen || hoverOpen
@@ -44,7 +51,7 @@ PanelWindow {
     readonly property real magnify: contentRoot.magnify
 
     readonly property var appKeys: {
-        const keys = pinned.slice();
+        const keys = shownPins.slice();
         const list = Hyprland.toplevels.values;
         for (let i = 0; i < list.length; i++) {
             if (!onNormalWorkspace(list[i])) continue;
@@ -57,7 +64,7 @@ PanelWindow {
     // Layout of the un-magnified row: apps, separator (only when there are apps), All Apps.
     readonly property int separatorBlock: appKeys.length > 0 ? separatorWidth + iconGap : 0
     // Line between pinned apps and running apps that aren't pinned, drawn by the first unpinned app.
-    readonly property bool showPinSeparator: pinned.length > 0 && appKeys.length > pinned.length
+    readonly property bool showPinSeparator: shownPins.length > 0 && appKeys.length > shownPins.length
     readonly property int pinSeparatorBlock: showPinSeparator ? separatorWidth + iconGap : 0
     readonly property real allAppsCentre: appKeys.length * (iconSize + iconGap) + pinSeparatorBlock + separatorBlock + iconSize / 2
     readonly property int baseRowWidth: appKeys.length * (iconSize + iconGap) + pinSeparatorBlock + separatorBlock + iconSize
@@ -157,6 +164,39 @@ PanelWindow {
         focusWindow(windows[(i + 1) % windows.length]);
     }
 
+    function startDrag(key) {
+        dragKey = key;
+        dragOrder = pinned.slice();
+    }
+
+    // baseX: pointer x in the un-magnified row. A pinned app moves within the pinned group;
+    // an unpinned app joins it when dropped left of the middle of the slot after the last pin.
+    function updateDrag(baseX) {
+        if (dragKey === "") return;
+        const slot = iconSize + iconGap;
+        const others = pinned.filter(k => k !== dragKey);
+        const wasPinned = pinned.indexOf(dragKey) !== -1;
+        const inGroup = wasPinned || baseX < (others.length + 0.5) * slot;
+        const order = others.slice();
+        if (inGroup) {
+            const idx = Math.max(0, Math.min(others.length, Math.floor(baseX / slot)));
+            order.splice(idx, 0, dragKey);
+        }
+        if (JSON.stringify(order) !== JSON.stringify(dragOrder)) dragOrder = order;
+    }
+
+    function endDrag() {
+        if (dragKey === "") return;
+        const order = dragOrder;
+        dragKey = "";
+        dragOrder = null;
+        if (order !== null && JSON.stringify(order) !== JSON.stringify(pinned)) {
+            pinned = order;
+            mkdirProc.running = true;
+        }
+        if (hoverOpen && !mouseInside && !popupHover) hideTimer.restart();
+    }
+
     function togglePin(key) {
         const p = pinned.slice();
         const i = p.indexOf(key);
@@ -203,7 +243,7 @@ PanelWindow {
     Timer {
         id: hideTimer
         interval: dock.hideDelay
-        onTriggered: if (!dock.mouseInside && !dock.popupHover && !dock.holdOpen) dock.hoverOpen = false
+        onTriggered: if (!dock.mouseInside && !dock.popupHover && !dock.holdOpen && dock.dragKey === "") dock.hoverOpen = false
     }
 
     Timer {

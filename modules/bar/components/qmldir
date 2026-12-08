@@ -1,0 +1,11 @@
+singleton Theme 1.0 Theme.qml
+NetSpeedMeter 1.0 NetSpeedMeter.qml
+Tray 1.0 Tray.qml
+Notes 1.0 Notes.qml
+SideScroller SideScroller.qml
+SysUtil SysUtil.qml
+FanSpeed FanSpeed.qml
+Network Network.qml
+Bluetooth Bluetooth.qml
+AudioMixer AudioMixer.qml
+AudioSlider AudioSlider.qml
