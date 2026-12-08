@@ -17,6 +17,13 @@ Item {
     property int gpuPercent: 0
     property real gpuTempC: 0
 
+    // ---- disks ----
+    // Each entry: { name, used, size, disk, parts } (disk/parts only matter for removable ones)
+    property var fixedDisks: []
+    property var removableDisks: []
+    property bool _mountPending: true
+    property string ejectMsg: ""
+
     property real _prevIdle: 0
     property real _prevTotal: 0
     property bool isPinned: false
@@ -32,6 +39,145 @@ Item {
                     if (!tempProc.running) tempProc.running = true
                         if (!gpuProc.running) gpuProc.running = true
         }
+    }
+
+    Timer {
+        interval: 5000
+        running: popup.visible
+        repeat: true
+        triggeredOnStart: true
+        onTriggered: root.refreshDisks()
+    }
+
+    function refreshDisks() {
+        if (!diskProc.running) diskProc.running = true
+    }
+
+    function fmtBytes(b) {
+        const units = ["B", "K", "M", "G", "T", "P"]
+        let i = 0
+        while (b >= 1024 && i < units.length - 1) { b /= 1024; i++ }
+        return (b < 10 && i > 0 ? b.toFixed(1) : Math.round(b)) + units[i]
+    }
+
+    // Block devices: usage of every mounted filesystem, and which ones sit on a hot-plug drive
+    Process {
+        id: diskProc
+        command: ["lsblk", "-bJ", "-o", "PATH,KNAME,PKNAME,TYPE,LABEL,FSTYPE,MOUNTPOINTS,FSUSED,FSSIZE,HOTPLUG,RM"]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                let devs = []
+                try { devs = JSON.parse(text).blockdevices || [] } catch (e) { return }
+
+                const byKname = {}
+                for (const d of devs) byKname[d.kname] = d
+                const topOf = d => {
+                    let t = d
+                    while (t.pkname && byKname[t.pkname]) t = byKname[t.pkname]
+                    return t
+                }
+
+                const fixed = []
+                const removable = []
+                const toMount = []
+                const partsOnDisk = {}
+
+                for (const d of devs) {
+                    const top = topOf(d)
+                    const hot = !!(top.hotplug || top.rm)
+                    const mps = (d.mountpoints || []).filter(m => m)
+                    const mounted = mps.length > 0 && !mps.includes("[SWAP]")
+
+                    if (hot && mounted) {
+                        (partsOnDisk[top.path] = partsOnDisk[top.path] || []).push(d.path)
+                    }
+                    if (hot && !mounted && d.fstype && d.fstype !== "swap" && d.fstype !== "crypto_LUKS"
+                            && !d.fstype.endsWith("_member")) {
+                        toMount.push(d.path)
+                    }
+                    if (!mounted || !d.fssize) continue
+                    if (mps.every(m => m === "/boot" || m.startsWith("/boot/"))) continue
+
+                    const name = mps.includes("/") ? "Linux"
+                        : (d.label || mps[0].split("/").pop() || d.path)
+                    const entry = { name: name, used: d.fsused || 0, size: d.fssize, disk: top.path }
+                    if (hot) removable.push(entry); else fixed.push(entry)
+                }
+                for (const e of removable) e.parts = partsOnDisk[e.disk] || []
+
+                root.fixedDisks = fixed
+                root.removableDisks = removable
+
+                if (root._mountPending) {
+                    root._mountPending = false
+                    if (toMount.length > 0 && !mountProc.running) {
+                        mountProc.command = ["bash", "-c",
+                            "for d in \"$@\"; do udisksctl mount --no-user-interaction -b \"$d\"; done", "_"].concat(toMount)
+                        mountProc.running = true
+                    }
+                }
+            }
+        }
+    }
+
+    // Auto-mount: on every block device added, mount new filesystems on hot-plug drives
+    Process {
+        id: udevProc
+        running: true
+        command: ["udevadm", "monitor", "--udev", "--subsystem-match=block"]
+        stdout: SplitParser {
+            onRead: line => {
+                if (/^UDEV\s+\[[^\]]*\]\s+add\s/.test(line)) mountDebounce.restart()
+            }
+        }
+        onRunningChanged: if (!running) udevRestart.start()
+    }
+    Timer {
+        id: udevRestart
+        interval: 5000
+        onTriggered: udevProc.running = true
+    }
+    Timer {
+        id: mountDebounce
+        interval: 1500
+        onTriggered: {
+            root._mountPending = true
+            root.refreshDisks()
+        }
+    }
+    Component.onCompleted: refreshDisks()
+
+    Process {
+        id: mountProc
+        onExited: root.refreshDisks()
+    }
+
+    // Eject: unmount every mounted filesystem on the drive, then power it off
+    Process {
+        id: ejectProc
+        // Prints nothing on success, the failing command's message otherwise
+        stdout: StdioCollector {
+            onStreamFinished: {
+                root.ejectMsg = text.trim().split("\n").pop()
+                if (root.ejectMsg) ejectMsgClear.restart()
+                root.refreshDisks()
+            }
+        }
+    }
+    Timer {
+        id: ejectMsgClear
+        interval: 6000
+        onTriggered: root.ejectMsg = ""
+    }
+
+    function eject(entry) {
+        if (ejectProc.running) return
+        ejectProc.command = ["bash", "-c",
+            "disk=\"$1\"; shift; " +
+            "for p in \"$@\"; do out=$(udisksctl unmount --no-user-interaction -b \"$p\" 2>&1) || { echo \"$out\"; exit 1; }; done; " +
+            "out=$(udisksctl power-off --no-user-interaction -b \"$disk\" 2>&1) || { echo \"$out\"; exit 1; }",
+            "_", entry.disk].concat(entry.parts)
+        ejectProc.running = true
     }
 
     // CPU % via /proc/stat
@@ -275,6 +421,105 @@ Item {
                 FanSpeed {
                     Layout.fillWidth: true
                     isActive: popup.visible
+                }
+
+                // ---- Disks ----
+                component DiskRow: ColumnLayout {
+                    property var entry
+                    property bool removable: false
+
+                    Layout.fillWidth: true
+                    spacing: 3
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
+
+                        Text {
+                            text: removable ? "\uf287" : "\uf0a0"
+                            color: "#89b4fa"
+                            font.family: "JetBrainsMono Nerd Font"
+                            font.pixelSize: 14
+                            Layout.preferredWidth: 18
+                            horizontalAlignment: Text.AlignHCenter
+                        }
+                        Text {
+                            text: entry.name
+                            color: "#a6adc8"
+                            font.family: "JetBrainsMono Nerd Font"
+                            font.pixelSize: 12
+                            elide: Text.ElideRight
+                            Layout.fillWidth: true
+                        }
+                        Text {
+                            text: root.fmtBytes(entry.used) + "/" + root.fmtBytes(entry.size)
+                            color: "#cdd6f4"
+                            font.family: "JetBrainsMono Nerd Font"
+                            font.pixelSize: 12
+                            font.bold: true
+                        }
+                        Rectangle {
+                            visible: removable
+                            implicitWidth: 20
+                            implicitHeight: 18
+                            radius: 4
+                            color: ejectMouse.containsMouse ? "#313244" : "transparent"
+
+                            Text {
+                                anchors.centerIn: parent
+                                text: "\uf052"
+                                color: ejectProc.running ? "#6c7086" : "#cdd6f4"
+                                font.family: "JetBrainsMono Nerd Font"
+                                font.pixelSize: 11
+                            }
+                            MouseArea {
+                                id: ejectMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: root.eject(entry)
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        Layout.fillWidth: true
+                        Layout.leftMargin: 26
+                        implicitHeight: 6
+                        radius: 3
+                        color: "#313244"
+
+                        Rectangle {
+                            width: entry.size > 0 ? parent.width * Math.min(1, entry.used / entry.size) : 0
+                            height: parent.height
+                            radius: 3
+                            color: "#89b4fa"
+                        }
+                    }
+                }
+
+                Divider { visible: root.fixedDisks.length > 0 }
+
+                Repeater {
+                    model: root.fixedDisks
+                    DiskRow { entry: modelData }
+                }
+
+                Divider { visible: root.removableDisks.length > 0 }
+
+                Repeater {
+                    model: root.removableDisks
+                    DiskRow { entry: modelData; removable: true }
+                }
+
+                Text {
+                    visible: root.ejectMsg !== ""
+                    text: root.ejectMsg
+                    color: "#f38ba8"
+                    font.family: "JetBrainsMono Nerd Font"
+                    font.pixelSize: 11
+                    wrapMode: Text.Wrap
+                    Layout.fillWidth: true
                 }
             }
         }

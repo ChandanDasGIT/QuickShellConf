@@ -21,10 +21,15 @@ Row {
         implicitWidth: clockRow.implicitWidth
         implicitHeight: clockRow.implicitHeight
 
+        // Bindings don't re-run on new Date(), so the popup reads this instead
+        property date today: new Date()
+
         function update() {
             var now = new Date();
             timeText.text = Qt.formatDateTime(now, "hh:mm AP");
             dateText.text = Qt.formatDateTime(now, "dd-MM-yyyy");
+            if (now.toDateString() !== today.toDateString())
+                today = now;
         }
 
         Row {
@@ -105,7 +110,7 @@ Row {
                 spacing: 4
 
                 Text {
-                    text: Qt.formatDateTime(new Date(), "MMMM yyyy")
+                    text: Qt.formatDateTime(clock.today, "MMMM yyyy")
                     color: "#ffffff"
                     font.bold: true
                     font.pixelSize: 13
@@ -130,17 +135,20 @@ Row {
                     width: parent.width
                     height: parent.height - 50
 
-                    month: new Date().getMonth()
-                    year: new Date().getFullYear()
+                    month: clock.today.getMonth()
+                    year: clock.today.getFullYear()
                     locale: Qt.locale("en_US")
 
                     delegate: Text {
                         text: model.day
+                        readonly property bool isToday: model.day === clock.today.getDate()
+                            && model.month === clock.today.getMonth()
+                            && model.year === clock.today.getFullYear()
                         color: model.month === grid.month
-                        ? (model.day === new Date().getDate() ? "#2196f3" : "#ffffff")
+                        ? (isToday ? "#2196f3" : "#ffffff")
                         : "#666666"
                         font.pixelSize: 12
-                        font.bold: model.day === new Date().getDate() && model.month === grid.month
+                        font.bold: isToday
                         horizontalAlignment: Text.AlignHCenter
                         verticalAlignment: Text.AlignVCenter
                     }
