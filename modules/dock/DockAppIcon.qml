@@ -303,6 +303,23 @@ Item {
                                 id: winCard
                                 required property var modelData
                                 readonly property bool hot: cardMouse.containsMouse || closeMouse.containsMouse
+                                // Capture must end before the window goes, or Hyprland drops the shell's connection.
+                                property bool closing: false
+
+                                Timer {
+                                    id: closeDelay
+                                    interval: 50
+                                    onTriggered: {
+                                        winCard.modelData.wayland.close();
+                                        closeRetry.restart();
+                                    }
+                                }
+
+                                Timer {
+                                    id: closeRetry
+                                    interval: 1000
+                                    onTriggered: winCard.closing = false
+                                }
 
                                 width: 208
                                 height: winCol.implicitHeight + 8
@@ -318,8 +335,8 @@ Item {
                                     ScreencopyView {
                                         width: 200
                                         height: 120
-                                        captureSource: preview.visible ? winCard.modelData.wayland : null
-                                        live: preview.visible
+                                        captureSource: preview.visible && !winCard.closing ? winCard.modelData.wayland : null
+                                        live: preview.visible && !winCard.closing
                                         paintCursor: false
                                     }
 
@@ -369,7 +386,8 @@ Item {
                                         cursorShape: Qt.PointingHandCursor
                                         onClicked: {
                                         app.dock.holdAfterClose();
-                                        winCard.modelData.wayland.close();
+                                        winCard.closing = true;
+                                        closeDelay.restart();
                                     }
                                     }
                                 }
