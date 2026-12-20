@@ -56,4 +56,17 @@ PanelWindow {
             anchors.verticalCenter: parent.verticalCenter
         }
     }
+
+    Component.onCompleted: BarPopups.barWindow = bar
+
+    // Sees every press on the bar and lets it through to what is underneath.
+    MouseArea {
+        anchors.fill: parent
+        z: 1000
+        acceptedButtons: Qt.AllButtons
+        onPressed: mouse => {
+            BarPopups.barPressed(Qt.point(mouse.x, mouse.y));
+            mouse.accepted = false;
+        }
+    }
 }

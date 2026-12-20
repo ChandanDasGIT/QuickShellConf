@@ -82,8 +82,18 @@ Rectangle {
         anchor.edges: Edges.Bottom
         anchor.gravity: Edges.Bottom
         onVisibleChanged: {
-            if (visible) Hyprland.refreshToplevels()
-                else menuPopup.visible = false
+            if (visible) {
+                BarPopups.opened("tray")
+                Hyprland.refreshToplevels()
+            } else {
+                menuPopup.visible = false
+            }
+        }
+
+        Connections {
+            target: BarPopups
+            function onOpened(name) { if (name !== "tray") trayPopup.visible = false }
+            function onBarPressed(pos) { if (!BarPopups.inside(trayContainer, pos)) trayPopup.visible = false }
         }
 
         Rectangle {
@@ -340,7 +350,7 @@ Rectangle {
 
                                 onClicked: {
                                     menuItem.modelData.triggered()
-                                    menuPopup.visible = false
+                                    // Also closes menuPopup, which deletes this row, so it must be the last line
                                     trayPopup.visible = false
                                 }
                             }

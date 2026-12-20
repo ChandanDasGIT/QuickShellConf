@@ -331,8 +331,16 @@ Item {
         implicitWidth: 240
         implicitHeight: card.implicitHeight + 6
 
+        // A pinned popup stays open when another bar popup opens.
+        Connections {
+            target: BarPopups
+            function onOpened(name) { if (name !== "sysutil" && !root.isPinned) popup.visible = false }
+            function onBarPressed(pos) { if (!root.isPinned && !BarPopups.inside(toggle, pos)) popup.visible = false }
+        }
+
         onVisibleChanged: {
             if (visible) {
+                BarPopups.opened("sysutil")
                 root._prevTotal = 0
             }
         }
@@ -452,7 +460,7 @@ Item {
                             Layout.fillWidth: true
                         }
                         Text {
-                            text: root.fmtBytes(entry.used) + "/" + root.fmtBytes(entry.size)
+                            text: root.fmtBytes(Math.max(0, entry.size - entry.used)) + " free / " + root.fmtBytes(entry.size)
                             color: "#cdd6f4"
                             font.family: "JetBrainsMono Nerd Font"
                             font.pixelSize: 12

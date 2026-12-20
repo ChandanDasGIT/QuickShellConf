@@ -301,9 +301,15 @@ Item {
             color: "transparent"
             visible: false
 
+            Connections {
+                target: BarPopups
+                function onOpened(name) { if (name !== "power") powerMenu.visible = false }
+                function onBarPressed(pos) { if (!BarPopups.inside(powerSeg, pos)) powerMenu.visible = false }
+            }
+
             HyprlandFocusGrab {
                 id: grab
-                windows: [powerMenu]
+                windows: BarPopups.barWindow ? [powerMenu, BarPopups.barWindow] : [powerMenu]
                 onActiveChanged: {
                     if (!active) {
                         powerMenu.visible = false;
@@ -313,6 +319,7 @@ Item {
 
             onVisibleChanged: {
                 if (visible) {
+                    BarPopups.opened("power");
                     Qt.callLater(function() { grab.active = true; });
                 } else {
                     grab.active = false;

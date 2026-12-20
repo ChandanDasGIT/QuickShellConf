@@ -1,5 +1,6 @@
-// macOS-style dock: pinned apps first, then running apps that are not pinned, then All Apps.
-// Each app is a DockAppIcon; the All Apps icon is AllAppsButton.
+// macOS-style dock: pinned apps first, then running apps that are not pinned, then All Apps,
+// then tray apps that have no open window.
+// Each app is a DockAppIcon; the All Apps icon is AllAppsButton; each tray app is a DockTrayIcon.
 // Hidden until the mouse rests on the bottom screen edge (or Super+Tab via IPC "dock").
 // Right-click an app to pin or unpin it. Pins live in $XDG_STATE_HOME/quickshell/dock-pinned.json
 // (default ~/.local/state).
@@ -10,6 +11,7 @@ import Quickshell.Io
 import Quickshell.Wayland
 import Quickshell.Hyprland
 import Quickshell.Widgets
+import Quickshell.Services.SystemTray
 
 PanelWindow {
     id: dock
@@ -67,7 +69,10 @@ PanelWindow {
     readonly property bool showPinSeparator: shownPins.length > 0 && appKeys.length > shownPins.length
     readonly property int pinSeparatorBlock: showPinSeparator ? separatorWidth + iconGap : 0
     readonly property real allAppsCentre: appKeys.length * (iconSize + iconGap) + pinSeparatorBlock + separatorBlock + iconSize / 2
-    readonly property int baseRowWidth: appKeys.length * (iconSize + iconGap) + pinSeparatorBlock + separatorBlock + iconSize
+    // Tray apps after All Apps, behind their own separator.
+    readonly property int trayBlock: trayApps.length > 0 ? 2 * iconGap + separatorWidth + trayApps.length * (iconSize + iconGap) - iconGap : 0
+    readonly property real firstTrayCentre: allAppsCentre + iconSize + 2 * iconGap + separatorWidth
+    readonly property int baseRowWidth: appKeys.length * (iconSize + iconGap) + pinSeparatorBlock + separatorBlock + iconSize + trayBlock
     readonly property int baseDockWidth: Math.max(minDockWidth, baseRowWidth + 2 * pad)
     readonly property int dockHeight: iconSize + 2 * pad
     // cursor x in the un-magnified row's coordinates, so icon centres stay fixed while sizes change
@@ -120,6 +125,45 @@ PanelWindow {
     // Special workspaces have negative ids.
     function onNormalWorkspace(t) {
         return t.wayland != null && t.workspace != null && t.workspace.id >= 0;
+    }
+
+    // Tray items left out, matched against id / title / tooltip (lowercase).
+    readonly property var trayHiddenPatterns: [
+        "nm-applet",
+        "blueman",
+        "bluetooth",
+        "xwaylandvideobridge",
+        "wayland to x"
+    ]
+
+    // Tray apps with no window on a normal workspace; one with a window shows with the running apps.
+    readonly property var trayApps: SystemTray.items.values.filter(item => {
+        const hay = ((item.id || "") + " " + (item.title || "") + " " + (item.tooltipTitle || "")).toLowerCase();
+        if (trayHiddenPatterns.some(p => hay.indexOf(p) >= 0)) return false;
+        return trayWindowFor(item, false) === null;
+    })
+
+    function trayNorm(s) {
+        return (s || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+    }
+
+    // A window of this tray app, matched by name against its window class; anyWorkspace also
+    // looks on special workspaces.
+    function trayWindowFor(item, anyWorkspace) {
+        const keys = [item.id, item.title, item.tooltipTitle].map(trayNorm).filter(k => k.length >= 3);
+        const wins = Hyprland.toplevels.values;
+        for (let i = 0; i < wins.length; i++) {
+            const w = wins[i];
+            if (!(anyWorkspace ? w.wayland != null : onNormalWorkspace(w))) continue;
+            const o = w.lastIpcObject || {};
+            const names = [w.wayland.appId, o.class, o.initialClass].map(trayNorm).filter(n => n.length > 0);
+            for (let k = 0; k < keys.length; k++) {
+                for (let n = 0; n < names.length; n++) {
+                    if (names[n].indexOf(keys[k]) >= 0 || keys[k].indexOf(names[n]) >= 0) return w;
+                }
+            }
+        }
+        return null;
     }
 
     function falloff(d) {
@@ -406,6 +450,28 @@ PanelWindow {
                 AllAppsButton {
                     dock: iconRow.dockWindow
                     allApps: iconRow.allAppsWindow
+                }
+
+                // Separator between All Apps and the tray apps.
+                Item {
+                    visible: dock.trayApps.length > 0
+                    width: dock.separatorWidth
+                    height: dock.maxIconSize
+
+                    Rectangle {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        anchors.bottom: parent.bottom
+                        anchors.bottomMargin: dock.iconSize * 0.125
+                        width: 1
+                        height: dock.iconSize * 0.75
+                        color: theme.divider
+                    }
+                }
+
+                Repeater {
+                    model: ScriptModel { values: dock.trayApps }
+
+                    delegate: DockTrayIcon { dock: iconRow.dockWindow }
                 }
             }
         }

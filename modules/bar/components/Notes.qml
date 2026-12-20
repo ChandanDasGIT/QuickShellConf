@@ -15,6 +15,14 @@ Item {
     id: root
 
     property bool notesVisible: false
+    onNotesVisibleChanged: if (notesVisible) BarPopups.opened("notes")
+
+    // Closing through toggle() saves the note first.
+    Connections {
+        target: BarPopups
+        function onOpened(name) { if (name !== "notes" && root.notesVisible) root.toggle() }
+        function onBarPressed(pos) { if (root.notesVisible && !BarPopups.inside(root.anchorItem, pos)) root.toggle() }
+    }
     property var anchorItem
 
     readonly property url notesDirUrl: Qt.resolvedUrl("./Notes")

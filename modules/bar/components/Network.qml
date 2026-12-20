@@ -948,12 +948,19 @@ Item {
 
         HyprlandFocusGrab {
             id: netGrab
-            windows: [netPopup]
+            windows: BarPopups.barWindow ? [netPopup, BarPopups.barWindow] : [netPopup]
             onActiveChanged: { if (!active) netPopup.visible = false }
+        }
+
+        Connections {
+            target: BarPopups
+            function onOpened(name) { if (name !== "network") netPopup.visible = false }
+            function onBarPressed(pos) { if (!BarPopups.inside(netSeg, pos)) netPopup.visible = false }
         }
 
         onVisibleChanged: {
             if (visible) {
+                BarPopups.opened("network");
                 Qt.callLater(function() { netGrab.active = true });
                 netRoot.refresh();
                 if (netRoot.wifiEnabled) netRoot.listWifi();

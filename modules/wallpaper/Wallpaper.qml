@@ -10,11 +10,19 @@ Item {
 
     property string wallpaperDir: Quickshell.env("HOME") + "/Pictures/Wallpapers"
     property string stateFile: Quickshell.env("HOME") + "/.cache/quickshell_current_wallpaper"
+    property string categoryStateFile: Quickshell.env("HOME") + "/.cache/quickshell_wallpaper_category"
 
     FileView {
         id: cacheFile
         path: root.stateFile
         blockLoading: true
+    }
+
+    FileView {
+        id: categoryFile
+        path: root.categoryStateFile
+        blockLoading: true
+        printErrors: false
     }
 
     onCurrentPathChanged: {
@@ -30,7 +38,7 @@ Item {
     property var images: []
     property int currentIndex: 0
     property int direction: 1   // 1 = forward/next (expand), -1 = backward/prev (shrink)
-    readonly property string currentPath: images.length > 0 ? images[currentIndex] : ""
+    readonly property string currentPath: images[currentIndex] ?? ""
 
     property bool canChange: true
 
@@ -61,6 +69,7 @@ Item {
     function setCategory(cat) {
         if (activeCategory === cat && images.length > 0) return;
         activeCategory = cat;
+        categoryFile.setText(cat);
         loadImagesForCategory(cat);
     }
 
@@ -112,6 +121,12 @@ Item {
         stdout: StdioCollector {
             onStreamFinished: {
                 let found = text.trim().split("\n").filter(p => p.length > 0).sort();
+                // A saved folder that no longer holds images falls back to All
+                if (found.length === 0 && root.activeCategory !== "All") {
+                    root.activeCategory = "All";
+                    root.loadImagesForCategory("All");
+                    return;
+                }
                 root.images = found;
                 if (found.length > 0) {
                     let savedPath = cacheFile.text().trim();
@@ -119,14 +134,6 @@ Item {
 
                     if (savedIndex !== -1) {
                         root.currentIndex = savedIndex;
-
-                        // Deduce active folder category from saved image path
-                        let rel = savedPath.replace(root.wallpaperDir + "/", "");
-                        if (rel.indexOf("/") !== -1) {
-                            root.activeCategory = rel.split("/")[0];
-                        } else {
-                            root.activeCategory = "All";
-                        }
                     } else {
                         root.currentIndex = Math.floor(Math.random() * found.length);
                     }
@@ -143,8 +150,15 @@ Item {
         onTriggered: root.next()
     }
 
-    // Replace the hardcoded "All" on startup:
     Component.onCompleted: {
+        let savedCategory = categoryFile.text().trim();
+        if (savedCategory !== "") {
+            activeCategory = savedCategory;
+            loadImagesForCategory(savedCategory);
+            return;
+        }
+
+        // No saved category yet: use the saved wallpaper's folder
         let savedPath = cacheFile.text().trim();
         let rel = savedPath.replace(root.wallpaperDir + "/", "");
 

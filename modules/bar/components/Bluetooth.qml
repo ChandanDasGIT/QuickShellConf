@@ -273,12 +273,19 @@ Item {
 
         HyprlandFocusGrab {
             id: btGrab
-            windows: [btPopup]
+            windows: BarPopups.barWindow ? [btPopup, BarPopups.barWindow] : [btPopup]
             onActiveChanged: { if (!active) btPopup.visible = false }
+        }
+
+        Connections {
+            target: BarPopups
+            function onOpened(name) { if (name !== "bluetooth") btPopup.visible = false }
+            function onBarPressed(pos) { if (!BarPopups.inside(btSeg, pos)) btPopup.visible = false }
         }
 
         onVisibleChanged: {
             if (visible) {
+                BarPopups.opened("bluetooth");
                 Qt.callLater(function() { btGrab.active = true });
             } else {
                 btGrab.active = false;

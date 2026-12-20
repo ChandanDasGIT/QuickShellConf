@@ -108,7 +108,7 @@ PopupWindow {
 
     HyprlandFocusGrab {
         id: grab
-        windows: [mixer]
+        windows: BarPopups.barWindow ? [mixer, BarPopups.barWindow] : [mixer]
         onActiveChanged: {
             if (!active && mixer.visible) {
                 mixer.closedAt = Date.now();
@@ -117,8 +117,15 @@ PopupWindow {
         }
     }
 
+    Connections {
+        target: BarPopups
+        function onOpened(name) { if (name !== "audio") mixer.visible = false }
+        function onBarPressed(pos) { if (!BarPopups.inside(mixer.anchorItem, pos)) mixer.visible = false }
+    }
+
     onVisibleChanged: {
         if (visible) {
+            BarPopups.opened("audio");
             outputPicker.open = false;
             inputPicker.open = false;
             Qt.callLater(function() {
