@@ -27,9 +27,36 @@ yay -S quickshell-git
 **Fedora**
 
 ```sh
-sudo dnf copr enable -y solopasha/hyprland
+sudo dnf copr enable -y nett00n/hyprland
 sudo dnf install -y quickshell
 ```
+
+### Fedora: build for your Qt version and lock it
+
+Quickshell only runs with the Qt version it was built for. If the packaged build is for a different Qt (as on Fedora 45 with Qt 6.12), rebuild it and lock it so dnf doesn't replace it:
+
+```sh
+# Build packages
+sudo dnf copr enable -y nett00n/hyprland
+sudo dnf install \
+    rpm-build cpptrace-devel glslang-devel cli11-devel libdrm-devel \
+    mesa-libgbm-devel pam-devel jemalloc-devel qt6-qtbase-private-devel
+
+# Download the source package, check its signature and build it
+mkdir -p ~/rpmbuild/SRPMS && cd ~/rpmbuild/SRPMS
+dnf download --source quickshell-0.3.2-3.fc45
+rpm -K quickshell-0.3.2-3.fc45.src.rpm
+rpmbuild --rebuild quickshell-0.3.2-3.fc45.src.rpm
+
+# Install and lock
+cd ~/rpmbuild/RPMS/x86_64
+sudo dnf install ./quickshell-0.3.2-3.fc45.x86_64.rpm
+sudo dnf versionlock add quickshell
+```
+
+- Show the lock: `dnf versionlock list`
+- Remove it: `sudo dnf versionlock delete quickshell`
+- The lock doesn't cover Qt. A move to a new Qt version (e.g. 6.13) needs a new build. Don't use `--allowerasing`, it could remove Quickshell.
 
 ## Required packages
 
@@ -40,7 +67,7 @@ sudo pacman -S --needed \
     quickshell qt6-5compat qt6-declarative qt6-wayland qt6-imageformats \
     ttf-jetbrains-mono-nerd papirus-icon-theme \
     pipewire wireplumber ydotool upower \
-    cava playerctl pavucontrol jq fd fzf xdg-utils merkuro
+    cava playerctl pavucontrol jq fd xdg-utils merkuro
 ```
 
 **Fedora**
@@ -54,7 +81,7 @@ sudo dnf install -y \
     qt6-qt5compat qt6-qtdeclarative qt6-qtwayland qt6-qtimageformats \
     nerd-fonts-JetBrainsMono papirus-icon-theme \
     pipewire wireplumber ydotool upower \
-    cava playerctl pavucontrol jq fd-find fzf xdg-utils merkuro
+    cava playerctl pavucontrol jq fd-find xdg-utils merkuro
 ```
 
 ## Setup
