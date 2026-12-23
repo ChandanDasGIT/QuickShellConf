@@ -281,12 +281,34 @@ Item {
                     }
                 }
 
-                // 4. Alpha Mask compositor
+                // 4. Circle reveal shader
+                ShaderEffect {
+                    id: revealShader
+                    readonly property bool failed: status === ShaderEffect.Error
+
+                    anchors.fill: parent
+                    visible: switcher.isTransitioning && !failed
+
+                    property variant source: transitionImage
+                    property vector2d surfaceSize: Qt.vector2d(width, height)
+                    property vector2d revealCenter: Qt.vector2d(switcher.centerX, switcher.centerY)
+                    property real revealRadius: switcher.revealRadius
+                    property real edgeSoftness: 2
+
+                    fragmentShader: "file://" + Quickshell.shellPath("modules/wallpaper/shaders/wallpaper-reveal.frag.qsb")
+
+                    onFailedChanged: {
+                        if (failed)
+                            console.warn("Wallpaper: reveal shader failed to load, using the OpacityMask fallback: " + fragmentShader + " " + log);
+                    }
+                }
+
+                // 5. Fallback when the shader fails to load
                 OpacityMask {
                     anchors.fill: parent
                     source: transitionImage
                     maskSource: maskContainer
-                    visible: switcher.isTransitioning
+                    visible: switcher.isTransitioning && revealShader.failed
                 }
 
                 NumberAnimation {
