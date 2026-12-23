@@ -207,6 +207,16 @@ Item {
                 property real revealRadius: 0
                 readonly property real maximumRevealRadius: Math.sqrt(centerX * centerX + centerY * centerY) + 16
 
+                function revealWhenLoaded() {
+                    if (incomingSource.toString() === "" || isTransitioning)
+                        return;
+                    if (transitionImage.status !== Image.Ready)
+                        return;
+                    if (root.direction < 0 && previousPreload.status !== Image.Ready)
+                        return;
+                    startReveal();
+                }
+
                 function startReveal() {
                     if (root.direction >= 0) {
                         revealRadius = 0;
@@ -256,12 +266,25 @@ Item {
                     smooth: true
                     mipmap: true
                     visible: false
+                    // Gives the shader the cropped picture; a bare Image hands it the whole file
+                    layer.enabled: true
 
-                    onStatusChanged: {
-                        if (status === Image.Ready && switcher.incomingSource !== "" && !switcher.isTransitioning) {
-                            switcher.startReveal();
-                        }
-                    }
+                    onStatusChanged: switcher.revealWhenLoaded()
+                }
+
+                // Loads the previous wallpaper before the reveal uncovers it
+                Image {
+                    id: previousPreload
+                    anchors.fill: parent
+                    source: (root.direction < 0) ? switcher.incomingSource : ""
+                    // Must match baseImage, or Qt's cache treats it as a different picture
+                    fillMode: Image.PreserveAspectCrop
+                    asynchronous: true
+                    cache: true
+                    mipmap: true
+                    visible: false
+
+                    onStatusChanged: switcher.revealWhenLoaded()
                 }
 
                 // 3. Mask: Fixed center circle
@@ -339,9 +362,7 @@ Item {
 
                         switcher.incomingSource = nextUrl;
 
-                        if (transitionImage.status === Image.Ready && !switcher.isTransitioning) {
-                            switcher.startReveal();
-                        }
+                        switcher.revealWhenLoaded();
                     }
                 }
             }
