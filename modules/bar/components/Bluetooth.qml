@@ -3,12 +3,18 @@ import QtQuick.Layouts
 import QtQuick.Controls
 import Quickshell
 import Quickshell.Bluetooth
-import Quickshell.Hyprland
 
 Item {
     id: btRoot
-    implicitWidth: btSeg.implicitWidth
-    implicitHeight: btSeg.implicitHeight
+    implicitHeight: btCol.implicitHeight
+
+    // True while this page is on screen in the control panel.
+    property bool active: false
+
+    readonly property string barIcon: !btPowered ? "\uDB80\uDCB2"  // off (crossed out)
+        : btConnected ? "\uDB80\uDCB1" : "\uDB80\uDCAF"
+    readonly property color barColor: !btPowered ? "#ffffff"
+        : btConnected ? "#89b4fa" : Theme.iconColor
 
     // ---- Bluetooth state (native, live-updating) ----
     readonly property var adapter: Bluetooth.defaultAdapter
@@ -34,6 +40,10 @@ Item {
         id: scanStopTimer
         interval: 8000
         onTriggered: { if (btRoot.adapter) btRoot.adapter.discovering = false }
+    }
+
+    function togglePower() {
+        if (adapter && !btBusy) adapter.enabled = !adapter.enabled;
     }
 
     function toggleScan() {
@@ -225,193 +235,113 @@ Item {
         }
     }
 
-    // ================= MAIN BAR WIDGET =================
-    Rectangle {
-        id: btSeg
-        color: btMouseArea.containsMouse ? "#33ffffff" : "transparent"
-        radius: 4
-        implicitHeight: 24
-        implicitWidth: btIcon.implicitWidth + 12
-
-        Text {
-            id: btIcon
-            anchors.centerIn: parent
-            text: {
-                if (!btRoot.btPowered) return "\uDB80\uDCB2";    // bluetooth off (crossed out)
-                if (btRoot.btConnected) return "\uDB80\uDCB1";   // bluetooth connected
-                return "\uDB80\uDCAF";                           // bluetooth on
-            }
-            color: {
-                if (!btRoot.btPowered) return "#ffffff";         // soft red when off
-                if (btRoot.btConnected) return "#89b4fa";        // blue when connected
-                return Theme.iconColor;                          // normal when on, not connected
-            }
-            font.family: "JetBrainsMono Nerd Font"
-            font.pixelSize: 16
-        }
-        MouseArea {
-            id: btMouseArea
-            anchors.fill: parent
-            hoverEnabled: true
-            onClicked: btPopup.visible = !btPopup.visible
+    // ================= PAGE =================
+    onActiveChanged: {
+        if (!active) {
+            btList.currentIndex = -1;
+            scanStopTimer.stop();
+            if (adapter) adapter.discovering = false;
         }
     }
 
-    PopupWindow {
-        id: btPopup
-        visible: false
-        color: "transparent"
+    ColumnLayout {
+        id: btCol
+        anchors.top: parent.top
+        anchors.left: parent.left
+        anchors.right: parent.right
+        spacing: 8
 
-        anchor {
-            item: btSeg
-            edges: Edges.Bottom
-            gravity: Edges.Bottom
-        }
-        implicitWidth: 280
-        implicitHeight: 420
-        mask: Region { item: btCard }
-
-        HyprlandFocusGrab {
-            id: btGrab
-            windows: BarPopups.barWindow ? [btPopup, BarPopups.barWindow] : [btPopup]
-            onActiveChanged: { if (!active) btPopup.visible = false }
+        ActionButton {
+            icon: btRoot.btPowered ? "\uf205" : "\uf204"
+            text: !btRoot.adapter ? "No Adapter"
+            : (btRoot.btPowered ? "Bluetooth On" : "Bluetooth Off")
+            active: btRoot.btPowered
+            busy: btRoot.btBusy
+            onClicked: btRoot.togglePower()
         }
 
-        Connections {
-            target: BarPopups
-            function onOpened(name) { if (name !== "bluetooth") btPopup.visible = false }
-            function onBarPressed(pos) { if (!BarPopups.inside(btSeg, pos)) btPopup.visible = false }
-        }
+        Rectangle { Layout.fillWidth: true; height: 1; color: "#313244" }
 
-        onVisibleChanged: {
-            if (visible) {
-                BarPopups.opened("bluetooth");
-                Qt.callLater(function() { btGrab.active = true });
-            } else {
-                btGrab.active = false;
-                btList.currentIndex = -1;
-                scanStopTimer.stop();
-                if (btRoot.adapter) btRoot.adapter.discovering = false;
-            }
+        InfoRow {
+            icon: "\uf294"; name: "Status"
+            value: btRoot.btConnected ? "Connected" : "Disconnected"
+        }
+        InfoRow {
+            icon: "\uf10b"; name: "Device"
+            value: btRoot.btDeviceName
+            visible: btRoot.btConnected
         }
 
         Rectangle {
-            id: btCard
-            anchors.top: parent.top
-            anchors.topMargin: 6
-            width: parent.width
-            height: btCol.implicitHeight + 20
+            Layout.fillWidth: true; height: 1; color: "#313244"
+            visible: btRoot.btPowered
+        }
+
+        RowLayout {
+            visible: btRoot.btPowered
+            Layout.fillWidth: true
+
+            Text {
+                text: "Available Devices"
+                color: "#cdd6f4"
+                font.family: "JetBrainsMono Nerd Font"; font.pixelSize: 12; font.bold: true
+                Layout.fillWidth: true
+            }
+
+            Rectangle {
+                Layout.preferredWidth: 24
+                Layout.preferredHeight: 24
+                radius: 4
+                color: scanMouse.containsMouse ? "#313244" : "transparent"
+
+                Text {
+                    id: scanIcon
+                    anchors.centerIn: parent
+                    text: "\uf021"
+                    color: btRoot.isScanning ? "#89b4fa" : "#a6adc8"
+                    font.family: "JetBrainsMono Nerd Font"; font.pixelSize: 12
+
+                    RotationAnimator on rotation {
+                        from: 0; to: 360; duration: 1000
+                        loops: Animation.Infinite; running: btRoot.isScanning
+                    }
+                }
+                MouseArea {
+                    id: scanMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: btRoot.toggleScan()
+                }
+            }
+        }
+
+        ListView {
+            id: btList
+            readonly property int maxRows: 5
+            readonly property real maxListHeight: maxRows * 32 + (maxRows - 1) * spacing
+
+            visible: btRoot.btPowered && count > 0
+            Layout.fillWidth: true
+            Layout.preferredHeight: Math.min(contentHeight, maxListHeight)
             clip: true
-            radius: 12
-            color: "#161622"
-            border.color: "#2a2a3a"
-            border.width: 1
+            spacing: 2
+            currentIndex: -1
+            boundsBehavior: Flickable.StopAtBounds
+            model: btModel
+            delegate: BtDelegate {}
 
-            Behavior on height {
-                NumberAnimation { duration: 220; easing.type: Easing.OutCubic }
+            add: Transition {
+                NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 180 }
+            }
+            remove: Transition {
+                NumberAnimation { property: "opacity"; to: 0; duration: 120 }
+            }
+            displaced: Transition {
+                NumberAnimation { property: "y"; duration: 180; easing.type: Easing.OutCubic }
             }
 
-            ColumnLayout {
-                id: btCol
-                anchors.top: parent.top
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.margins: 10
-                spacing: 8
-
-                ActionButton {
-                    icon: btRoot.btPowered ? "\uf205" : "\uf204"
-                    text: !btRoot.adapter ? "No Adapter"
-                    : (btRoot.btPowered ? "Bluetooth On" : "Bluetooth Off")
-                    active: btRoot.btPowered
-                    busy: btRoot.btBusy
-                    onClicked: { if (btRoot.adapter) btRoot.adapter.enabled = !btRoot.adapter.enabled }
-                }
-
-                Rectangle { Layout.fillWidth: true; height: 1; color: "#313244" }
-
-                InfoRow {
-                    icon: "\uf294"; name: "Status"
-                    value: btRoot.btConnected ? "Connected" : "Disconnected"
-                }
-                InfoRow {
-                    icon: "\uf10b"; name: "Device"
-                    value: btRoot.btDeviceName
-                    visible: btRoot.btConnected
-                }
-
-                Rectangle {
-                    Layout.fillWidth: true; height: 1; color: "#313244"
-                    visible: btRoot.btPowered
-                }
-
-                RowLayout {
-                    visible: btRoot.btPowered
-                    Layout.fillWidth: true
-
-                    Text {
-                        text: "Available Devices"
-                        color: "#cdd6f4"
-                        font.family: "JetBrainsMono Nerd Font"; font.pixelSize: 12; font.bold: true
-                        Layout.fillWidth: true
-                    }
-
-                    Rectangle {
-                        Layout.preferredWidth: 24
-                        Layout.preferredHeight: 24
-                        radius: 4
-                        color: scanMouse.containsMouse ? "#313244" : "transparent"
-
-                        Text {
-                            id: scanIcon
-                            anchors.centerIn: parent
-                            text: "\uf021"
-                            color: btRoot.isScanning ? "#89b4fa" : "#a6adc8"
-                            font.family: "JetBrainsMono Nerd Font"; font.pixelSize: 12
-
-                            RotationAnimator on rotation {
-                                from: 0; to: 360; duration: 1000
-                                loops: Animation.Infinite; running: btRoot.isScanning
-                            }
-                        }
-                        MouseArea {
-                            id: scanMouse
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: btRoot.toggleScan()
-                        }
-                    }
-                }
-
-                ListView {
-                    id: btList
-                    readonly property int maxRows: 5
-                    readonly property real maxListHeight: maxRows * 32 + (maxRows - 1) * spacing
-
-                    visible: btRoot.btPowered && count > 0
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: Math.min(contentHeight, maxListHeight)
-                    clip: true
-                    spacing: 2
-                    currentIndex: -1
-                    boundsBehavior: Flickable.StopAtBounds
-                    model: btModel
-                    delegate: BtDelegate {}
-
-                    add: Transition {
-                        NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 180 }
-                    }
-                    remove: Transition {
-                        NumberAnimation { property: "opacity"; to: 0; duration: 120 }
-                    }
-                    displaced: Transition {
-                        NumberAnimation { property: "y"; duration: 180; easing.type: Easing.OutCubic }
-                    }
-
-                    ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
-                }
-            }
+            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
         }
     }
 }

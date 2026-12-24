@@ -3,9 +3,7 @@ import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls
 import Quickshell
-import Quickshell.Io
 import Quickshell.Hyprland
-import Quickshell.Services.Pipewire
 import Quickshell.Services.UPower
 import Quickshell.Services.SystemTray
 import Quickshell.DBusMenu
@@ -107,77 +105,11 @@ Item {
 
         // ================= NetSpeedMeter =====================
         NetSpeedMeter{}
-        // ================= Virtual Keyboard toggle =====================
-        Segment {
-            icon: "\uf11c"   // keyboard glyph
-            tooltip: "Toggle Virtual Keyboard"
-            onClicked: Quickshell.execDetached(["qs", "ipc", "call", "virtualKeyboard", "toggle"])
-        }
         // ================= Workspace Swapper =====================
         Segment {
             icon: "\uf00a"   // grid-style glyph, swap for whatever you prefer
             tooltip: "Swap/Move Workspace"
             onClicked: WorkspacePicker.toggle()
-        }
-
-        // ================= To-Do list and Shortcuts =====================
-        Notes {
-            id: notes
-            anchorItem: notesIcon   // pass the icon item as the popup anchor
-        }
-
-        Rectangle {
-            id: notesIcon
-            implicitHeight: 24
-            implicitWidth: iconText.implicitWidth + 12
-            radius: 4
-            color: notesMouseArea.containsMouse ? "#33ffffff" : "transparent"
-
-            Text {
-                id: iconText
-                anchors.centerIn: parent
-                text: "\uf0ca"
-                font.family: "JetBrainsMono Nerd Font"
-                font.pixelSize: 14
-                color: Theme.iconColor
-            }
-
-            MouseArea {
-                id: notesMouseArea
-                anchors.fill: parent
-                hoverEnabled: true
-                onClicked: notes.toggle()
-            }
-
-            PopupWindow {
-                id: notesTip
-                anchor.item: notesIcon
-                anchor.edges: Edges.Bottom
-                anchor.gravity: Edges.Bottom
-                anchor.rect.x: 0
-                anchor.rect.y: notesIcon.height + 4
-                implicitWidth: notesTipLabel.implicitWidth + 20
-                implicitHeight: notesTipLabel.implicitHeight + 12
-                color: "transparent"
-                visible: notesMouseArea.containsMouse
-
-                Rectangle {
-                    anchors.fill: parent
-                    radius: 8
-                    color: "#cc1a1a1a"
-                    border.color: "#22ffffff"
-                    border.width: 1
-
-                    Text {
-                        id: notesTipLabel
-                        anchors.centerIn: parent
-                        text: "TO-DO list and SHORTCUTS"
-                        color: "#ffffff"
-                        font.pixelSize: 11
-                        horizontalAlignment: Text.AlignHCenter
-                    }
-                }
-            }
         }
 
         // ================= wallpaper change ==================
@@ -188,69 +120,8 @@ Item {
             onRightClicked: Wallpaper.prev()
         }
 
-        // ================= pulseaudio ===============================
-        PwObjectTracker {
-            objects: Pipewire.defaultAudioSink ? [Pipewire.defaultAudioSink] : []
-        }
-
-        Segment {
-            id: audioSegment
-            property var sink: Pipewire.defaultAudioSink
-            property real vol: sink?.audio?.volume ?? 0
-            property bool muted: sink?.audio?.muted ?? false
-
-            icon: muted || vol === 0 ? "\uf6a9" : (vol > 0.66 ? "\uf028" : (vol > 0.33 ? "\uf027" : "\uf026"))
-            label: sink ? Math.round(vol * 100) + "%" : "--"
-
-            // Left click opens the audio popup
-            onClicked: audioMixer.toggle()
-
-            // Mouse wheel controls for volume adjustment
-            MouseArea {
-                anchors.fill: parent
-                acceptedButtons: Qt.LeftButton | Qt.RightButton
-
-                onWheel: (wheel) => {
-                    if (!audioSegment.sink?.audio) return;
-                    var step = 0.02; // 2% per scroll notch
-                    var newVol = audioSegment.vol + (wheel.angleDelta.y > 0 ? step : -step);
-                    audioSegment.sink.audio.volume = Math.max(0.0, Math.min(1.0, newVol));
-                }
-
-                onClicked: (mouse) => {
-                    if (mouse.button === Qt.RightButton) {
-                        // Toggle mute on right click
-                        if (audioSegment.sink?.audio) {
-                            audioSegment.sink.audio.muted = !audioSegment.sink.audio.muted;
-                        }
-                    } else {
-                        audioMixer.toggle();
-                    }
-                }
-            }
-
-            AudioMixer {
-                id: audioMixer
-                anchorItem: audioSegment
-                onOpenAdvanced: pavucontrolProc.running = true
-            }
-        }
-
-        Process {
-            id: pavucontrolProc
-            command: ["pavucontrol"]
-            onExited: pavucontrolProc.running = false
-        }
-
-        // ================= Network ===================
-        SysUtil {}
-        // ================= tray =======================================
-        Tray{}
-
-        // ================= Network ===================
-
-        Network {}
-        Bluetooth {}
+        // ================= control panel: network, bluetooth, volume, brightness, keyboard, to-do, stats, tray =======
+        ControlCenter {}
 
         // ================= battery ===================
 

@@ -6,10 +6,13 @@ import Quickshell.Io
 Item {
     id: root
 
-    implicitWidth: toggle.implicitWidth
-    implicitHeight: toggle.implicitHeight
+    implicitHeight: col.implicitHeight
 
-    // ---- stats (polled only while the dropdown is open) ----
+    // True while this page is on screen in the control panel.
+    property bool active: false
+    onActiveChanged: if (active) _prevTotal = 0
+
+    // ---- stats (polled only while the page is open) ----
     property int memPercent: 0
     property string memUsage: "0/0 GB"
     property int cpuPercent: 0
@@ -26,11 +29,10 @@ Item {
 
     property real _prevIdle: 0
     property real _prevTotal: 0
-    property bool isPinned: false
 
     Timer {
         interval: 1000
-        running: popup.visible
+        running: root.active
         repeat: true
         triggeredOnStart: true
         onTriggered: {
@@ -43,7 +45,7 @@ Item {
 
     Timer {
         interval: 5000
-        running: popup.visible
+        running: root.active
         repeat: true
         triggeredOnStart: true
         onTriggered: root.refreshDisks()
@@ -256,280 +258,174 @@ Item {
         }
     }
 
-    // Fullscreen transparent overlay: captures clicks outside the menu
-    Scope {
-        PanelWindow {
-            id: clickCatcher
-            visible: popup.visible && !root.isPinned
-            color: "transparent"
-            anchors {
-                top: true
-                bottom: true
-                left: true
-                right: true
+    ColumnLayout {
+        id: col
+        anchors.top: parent.top
+        anchors.left: parent.left
+        anchors.right: parent.right
+        spacing: 8
+
+        // Reusable row delegate
+        component StatRow: RowLayout {
+            property string icon: ""
+            property string name: ""
+            property string value: "--"
+
+            Layout.fillWidth: true
+            spacing: 8
+
+            Text {
+                text: icon
+                color: "#89b4fa"
+                font.family: "JetBrainsMono Nerd Font"
+                font.pixelSize: 14
+                Layout.preferredWidth: 18
+                horizontalAlignment: Text.AlignHCenter
             }
-
-            MouseArea {
-                anchors.fill: parent
-                onPressed: popup.visible = false
+            Text {
+                text: name
+                color: "#a6adc8"
+                font.family: "JetBrainsMono Nerd Font"
+                font.pixelSize: 12
+                Layout.fillWidth: true
             }
-        }
-    }
-
-    // ---- bar icon ----
-    Rectangle {
-        id: toggle
-        anchors.fill: parent
-        implicitWidth: toggleIcon.implicitWidth + 16
-        implicitHeight: 24
-        radius: 6
-        color: root.isPinned ? "#45475a" : (toggleMouse.containsMouse ? "#313244" : "transparent")
-
-        Text {
-            id: toggleIcon
-            anchors.centerIn: parent
-            text: "\uf085"
-            color: root.isPinned ? "#f38ba8" : "#cdd6f4"
-            font.family: "JetBrainsMono Nerd Font"
-            font.pixelSize: 14
-        }
-
-        MouseArea {
-            id: toggleMouse
-            anchors.fill: parent
-            hoverEnabled: true
-            acceptedButtons: Qt.LeftButton | Qt.RightButton
-            cursorShape: Qt.PointingHandCursor
-
-            onClicked: (mouse) => {
-                if (mouse.button === Qt.RightButton) {
-                    root.isPinned = !root.isPinned
-                    popup.visible = root.isPinned
-                } else if (mouse.button === Qt.LeftButton) {
-                    if (root.isPinned) {
-                        root.isPinned = false
-                        popup.visible = false
-                    } else {
-                        popup.visible = !popup.visible
-                    }
-                }
-            }
-        }
-    }
-
-    // ---- dropdown ----
-    PopupWindow {
-        id: popup
-        visible: false
-        color: "transparent"
-
-        anchor {
-            item: toggle
-            edges: Edges.Bottom
-            gravity: Edges.Bottom
-        }
-        implicitWidth: 240
-        implicitHeight: card.implicitHeight + 6
-
-        // A pinned popup stays open when another bar popup opens.
-        Connections {
-            target: BarPopups
-            function onOpened(name) { if (name !== "sysutil" && !root.isPinned) popup.visible = false }
-            function onBarPressed(pos) { if (!root.isPinned && !BarPopups.inside(toggle, pos)) popup.visible = false }
-        }
-
-        onVisibleChanged: {
-            if (visible) {
-                BarPopups.opened("sysutil")
-                root._prevTotal = 0
+            Text {
+                text: value
+                color: "#cdd6f4"
+                font.family: "JetBrainsMono Nerd Font"
+                font.pixelSize: 12
+                font.bold: true
             }
         }
 
-        Rectangle {
-            id: card
-            anchors.top: parent.top
-            anchors.topMargin: 6
-            width: parent.width
-            implicitHeight: col.implicitHeight + 20
-            radius: 12
-            color: "#161622"
-            border.color: root.isPinned ? "#f38ba8" : "#2a2a3a"
-            border.width: 1
+        // Reusable divider delegate
+        component Divider: Rectangle {
+            Layout.fillWidth: true
+            height: 1
+            color: "#313244"
+            Layout.topMargin: 2
+            Layout.bottomMargin: 2
+        }
 
-            MouseArea {
-                anchors.fill: parent
-                preventStealing: true
-            }
+        // ---- RAM Group ----
+        StatRow { icon: "\uf0c9"; name: "RAM %"; value: root.memPercent + "%" }
+        StatRow { icon: "\uf0c9"; name: "RAM"; value: root.memUsage }
 
-            ColumnLayout {
-                id: col
-                anchors.fill: parent
-                anchors.margins: 10
+        Divider {}
+
+        // ---- CPU Group ----
+        StatRow { icon: "\uf2db"; name: "CPU"; value: root.cpuPercent + "%" }
+        StatRow { icon: "\uf2c8"; name: "CPU Temp"; value: Math.round(root.cpuTempC) + "\u00b0C" }
+
+        Divider {}
+
+        // ---- GPU Group ----
+        StatRow { icon: "\uf399"; name: "GPU"; value: root.gpuPercent + "%" }
+        StatRow { icon: "\uf2c8"; name: "GPU Temp"; value: Math.round(root.gpuTempC) + "\u00b0C" }
+
+        // ---- Fan Speed Component ----
+        FanSpeed {
+            Layout.fillWidth: true
+            isActive: root.active
+        }
+
+        // ---- Disks ----
+        component DiskRow: ColumnLayout {
+            property var entry
+            property bool removable: false
+
+            Layout.fillWidth: true
+            spacing: 3
+
+            RowLayout {
+                Layout.fillWidth: true
                 spacing: 8
 
-                // Reusable row delegate
-                component StatRow: RowLayout {
-                    property string icon: ""
-                    property string name: ""
-                    property string value: "--"
-
-                    Layout.fillWidth: true
-                    spacing: 8
-
-                    Text {
-                        text: icon
-                        color: "#89b4fa"
-                        font.family: "JetBrainsMono Nerd Font"
-                        font.pixelSize: 14
-                        Layout.preferredWidth: 18
-                        horizontalAlignment: Text.AlignHCenter
-                    }
-                    Text {
-                        text: name
-                        color: "#a6adc8"
-                        font.family: "JetBrainsMono Nerd Font"
-                        font.pixelSize: 12
-                        Layout.fillWidth: true
-                    }
-                    Text {
-                        text: value
-                        color: "#cdd6f4"
-                        font.family: "JetBrainsMono Nerd Font"
-                        font.pixelSize: 12
-                        font.bold: true
-                    }
-                }
-
-                // Reusable divider delegate
-                component Divider: Rectangle {
-                    Layout.fillWidth: true
-                    height: 1
-                    color: "#313244"
-                    Layout.topMargin: 2
-                    Layout.bottomMargin: 2
-                }
-
-                // ---- RAM Group ----
-                StatRow { icon: "\uf0c9"; name: "RAM %"; value: root.memPercent + "%" }
-                StatRow { icon: "\uf0c9"; name: "RAM"; value: root.memUsage }
-
-                Divider {}
-
-                // ---- CPU Group ----
-                StatRow { icon: "\uf2db"; name: "CPU"; value: root.cpuPercent + "%" }
-                StatRow { icon: "\uf2c8"; name: "CPU Temp"; value: Math.round(root.cpuTempC) + "\u00b0C" }
-
-                Divider {}
-
-                // ---- GPU Group ----
-                StatRow { icon: "\uf399"; name: "GPU"; value: root.gpuPercent + "%" }
-                StatRow { icon: "\uf2c8"; name: "GPU Temp"; value: Math.round(root.gpuTempC) + "\u00b0C" }
-
-                // ---- Fan Speed Component ----
-                FanSpeed {
-                    Layout.fillWidth: true
-                    isActive: popup.visible
-                }
-
-                // ---- Disks ----
-                component DiskRow: ColumnLayout {
-                    property var entry
-                    property bool removable: false
-
-                    Layout.fillWidth: true
-                    spacing: 3
-
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: 8
-
-                        Text {
-                            text: removable ? "\uf287" : "\uf0a0"
-                            color: "#89b4fa"
-                            font.family: "JetBrainsMono Nerd Font"
-                            font.pixelSize: 14
-                            Layout.preferredWidth: 18
-                            horizontalAlignment: Text.AlignHCenter
-                        }
-                        Text {
-                            text: entry.name
-                            color: "#a6adc8"
-                            font.family: "JetBrainsMono Nerd Font"
-                            font.pixelSize: 12
-                            elide: Text.ElideRight
-                            Layout.fillWidth: true
-                        }
-                        Text {
-                            text: root.fmtBytes(Math.max(0, entry.size - entry.used)) + " free / " + root.fmtBytes(entry.size)
-                            color: "#cdd6f4"
-                            font.family: "JetBrainsMono Nerd Font"
-                            font.pixelSize: 12
-                            font.bold: true
-                        }
-                        Rectangle {
-                            visible: removable
-                            implicitWidth: 20
-                            implicitHeight: 18
-                            radius: 4
-                            color: ejectMouse.containsMouse ? "#313244" : "transparent"
-
-                            Text {
-                                anchors.centerIn: parent
-                                text: "\uf052"
-                                color: ejectProc.running ? "#6c7086" : "#cdd6f4"
-                                font.family: "JetBrainsMono Nerd Font"
-                                font.pixelSize: 11
-                            }
-                            MouseArea {
-                                id: ejectMouse
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: root.eject(entry)
-                            }
-                        }
-                    }
-
-                    Rectangle {
-                        Layout.fillWidth: true
-                        Layout.leftMargin: 26
-                        implicitHeight: 6
-                        radius: 3
-                        color: "#313244"
-
-                        Rectangle {
-                            width: entry.size > 0 ? parent.width * Math.min(1, entry.used / entry.size) : 0
-                            height: parent.height
-                            radius: 3
-                            color: "#89b4fa"
-                        }
-                    }
-                }
-
-                Divider { visible: root.fixedDisks.length > 0 }
-
-                Repeater {
-                    model: root.fixedDisks
-                    DiskRow { entry: modelData }
-                }
-
-                Divider { visible: root.removableDisks.length > 0 }
-
-                Repeater {
-                    model: root.removableDisks
-                    DiskRow { entry: modelData; removable: true }
-                }
-
                 Text {
-                    visible: root.ejectMsg !== ""
-                    text: root.ejectMsg
-                    color: "#f38ba8"
+                    text: removable ? "\uf287" : "\uf0a0"
+                    color: "#89b4fa"
                     font.family: "JetBrainsMono Nerd Font"
-                    font.pixelSize: 11
-                    wrapMode: Text.Wrap
+                    font.pixelSize: 14
+                    Layout.preferredWidth: 18
+                    horizontalAlignment: Text.AlignHCenter
+                }
+                Text {
+                    text: entry.name
+                    color: "#a6adc8"
+                    font.family: "JetBrainsMono Nerd Font"
+                    font.pixelSize: 12
+                    elide: Text.ElideRight
                     Layout.fillWidth: true
+                }
+                Text {
+                    text: root.fmtBytes(Math.max(0, entry.size - entry.used)) + " free / " + root.fmtBytes(entry.size)
+                    color: "#cdd6f4"
+                    font.family: "JetBrainsMono Nerd Font"
+                    font.pixelSize: 12
+                    font.bold: true
+                }
+                Rectangle {
+                    visible: removable
+                    implicitWidth: 20
+                    implicitHeight: 18
+                    radius: 4
+                    color: ejectMouse.containsMouse ? "#313244" : "transparent"
+
+                    Text {
+                        anchors.centerIn: parent
+                        text: "\uf052"
+                        color: ejectProc.running ? "#6c7086" : "#cdd6f4"
+                        font.family: "JetBrainsMono Nerd Font"
+                        font.pixelSize: 11
+                    }
+                    MouseArea {
+                        id: ejectMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: root.eject(entry)
+                    }
                 }
             }
+
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.leftMargin: 26
+                implicitHeight: 6
+                radius: 3
+                color: "#313244"
+
+                Rectangle {
+                    width: entry.size > 0 ? parent.width * Math.min(1, entry.used / entry.size) : 0
+                    height: parent.height
+                    radius: 3
+                    color: "#89b4fa"
+                }
+            }
+        }
+
+        Divider { visible: root.fixedDisks.length > 0 }
+
+        Repeater {
+            model: root.fixedDisks
+            DiskRow { entry: modelData }
+        }
+
+        Divider { visible: root.removableDisks.length > 0 }
+
+        Repeater {
+            model: root.removableDisks
+            DiskRow { entry: modelData; removable: true }
+        }
+
+        Text {
+            visible: root.ejectMsg !== ""
+            text: root.ejectMsg
+            color: "#f38ba8"
+            font.family: "JetBrainsMono Nerd Font"
+            font.pixelSize: 11
+            wrapMode: Text.Wrap
+            Layout.fillWidth: true
         }
     }
 }

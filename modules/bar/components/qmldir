@@ -10,3 +10,5 @@ Network Network.qml
 Bluetooth Bluetooth.qml
 AudioMixer AudioMixer.qml
 AudioSlider AudioSlider.qml
+ControlCenter ControlCenter.qml
+Brightness Brightness.qml

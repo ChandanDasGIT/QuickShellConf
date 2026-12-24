@@ -3,12 +3,18 @@ import QtQuick.Layouts
 import QtQuick.Controls
 import Quickshell
 import Quickshell.Io
-import Quickshell.Hyprland
 
 Item {
     id: netRoot
-    implicitWidth: netSeg.implicitWidth
-    implicitHeight: netSeg.implicitHeight
+    implicitHeight: netCol.implicitHeight
+
+    // True while this page is on screen in the control panel.
+    property bool active: false
+
+    readonly property string barIcon: flightMode ? "\uf072"        // airplane
+        : netType === "ethernet" ? "\uf108" : "\uf1eb"            // wi-fi
+    readonly property color barColor: flightMode ? "#eba0ac"
+        : netType === "none" ? "#585b70" : Theme.iconColor         // dim when offline
 
     // ---- Network state ----
     property bool wifiEnabled: false
@@ -126,6 +132,13 @@ Item {
         wifiForgetProc.ssid = ssid;
         wifiForgetProc.running = true;
     }
+    function toggleWifi() {
+        if (wifiBusy || wifiToggleProc.running) return;
+        wifiBusy = true;
+        wifiToggleProc.enable = !wifiEnabled;
+        wifiToggleProc.running = true;
+    }
+
     function toggleLink() {
         if (linkProc.running) return;
         lastError = "";
@@ -232,7 +245,7 @@ Item {
     // Signal strength doesn't emit NM events, so poll lightly while visible
     Timer {
         interval: 5000
-        running: netPopup.visible
+        running: netRoot.active
         repeat: true
         onTriggered: netRoot.refresh()
     }
@@ -289,7 +302,7 @@ Item {
                 if (!hotspot) {
                     netRoot.hotspotDevice = "";
                     netRoot.hotspotClientList = [];
-                } else if (netPopup.visible && !hotspotClientsProc.running) {
+                } else if (netRoot.active && !hotspotClientsProc.running) {
                     hotspotClientsProc.running = true;
                 }
                 netRoot.flightMode = !wifiOn && !wwanOn;
@@ -310,7 +323,7 @@ Item {
                 if (!wifiOn) {
                     wifiModel.clear();
                     netRoot.pendingEntries = null;
-                } else if (netPopup.visible) {
+                } else if (netRoot.active) {
                     netRoot.listWifi();
                 }
             }
@@ -422,7 +435,7 @@ Item {
     // Clients joining/leaving don't emit NM events, so poll while visible
     Timer {
         interval: 3000
-        running: netPopup.visible && netRoot.hotspotActive
+        running: netRoot.active && netRoot.hotspotActive
         repeat: true
         triggeredOnStart: true
         onTriggered: { if (!hotspotClientsProc.running) hotspotClientsProc.running = true }
@@ -900,427 +913,346 @@ Item {
         }
     }
 
-    // ================= MAIN BAR WIDGET =================
-    Rectangle {
-        id: netSeg
-        color: netMouseArea.containsMouse ? "#33ffffff" : "transparent"
-        radius: 4
-        implicitHeight: 24
-        implicitWidth: netIcon.implicitWidth + 12
-
-        Text {
-            id: netIcon
-            anchors.centerIn: parent
-            text: {
-                if (netRoot.flightMode) return "\uf072";            // airplane
-                if (netRoot.netType === "ethernet") return "\uf108";
-                return "\uf1eb";                                    // wi-fi
-            }
-            color: {
-                if (netRoot.flightMode) return "#eba0ac";
-                if (netRoot.netType === "none") return "#585b70";   // dim when offline
-                return Theme.iconColor;
-            }
-            font.family: "JetBrainsMono Nerd Font"
-            font.pixelSize: 16
-        }
-        MouseArea {
-            id: netMouseArea
-            anchors.fill: parent
-            hoverEnabled: true
-            onClicked: netPopup.visible = !netPopup.visible
+    // ================= PAGE =================
+    onActiveChanged: {
+        if (active) {
+            refresh();
+            if (wifiEnabled) listWifi();
+        } else {
+            expandedSsid = "";
+            lastError = "";
+            hotspotSettingsOpen = false;
+            hotspotClientsOpen = false;
         }
     }
 
-    PopupWindow {
-        id: netPopup
-        visible: false
-        color: "transparent"
+    ColumnLayout {
+        id: netCol
+        anchors.top: parent.top
+        anchors.left: parent.left
+        anchors.right: parent.right
+        spacing: 8
 
-        anchor {
-            item: netSeg
-            edges: Edges.Bottom
-            gravity: Edges.Bottom
-        }
-        implicitWidth: 280
-        implicitHeight: 480   // fixed; the card animates inside it
-        mask: Region { item: netCard }
+        // Top toggles
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 8
 
-        HyprlandFocusGrab {
-            id: netGrab
-            windows: BarPopups.barWindow ? [netPopup, BarPopups.barWindow] : [netPopup]
-            onActiveChanged: { if (!active) netPopup.visible = false }
-        }
+            ActionButton {
+                icon: netRoot.wifiEnabled ? "\uf205" : "\uf204"
+                text: "Wi-Fi"
+                active: netRoot.wifiEnabled
+                busy: netRoot.wifiBusy
+                onClicked: {
+                    netRoot.toggleWifi();
+                }
+            }
 
-        Connections {
-            target: BarPopups
-            function onOpened(name) { if (name !== "network") netPopup.visible = false }
-            function onBarPressed(pos) { if (!BarPopups.inside(netSeg, pos)) netPopup.visible = false }
-        }
-
-        onVisibleChanged: {
-            if (visible) {
-                BarPopups.opened("network");
-                Qt.callLater(function() { netGrab.active = true });
-                netRoot.refresh();
-                if (netRoot.wifiEnabled) netRoot.listWifi();
-            } else {
-                netGrab.active = false;
-                netRoot.expandedSsid = "";
-                netRoot.lastError = "";
-                netRoot.hotspotSettingsOpen = false;
-                netRoot.hotspotClientsOpen = false;
+            ActionButton {
+                icon: "\uf072"
+                text: "Airplane"
+                active: netRoot.flightMode
+                busy: netRoot.flightBusy
+                onClicked: {
+                    netRoot.flightBusy = true;
+                    flightToggleProc.enable = netRoot.flightMode; // on -> leave airplane mode
+                    flightToggleProc.running = true;
+                }
             }
         }
 
-        Rectangle {
-            id: netCard
-            anchors.top: parent.top
-            anchors.topMargin: 6
-            width: parent.width
-            height: netCol.implicitHeight + 20
-            clip: true
-            radius: 12
-            color: "#161622"
-            border.color: "#2a2a3a"
-            border.width: 1
+        // Hotspot + settings gear | Connect/Disconnect
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 8
 
-            Behavior on height {
-                NumberAnimation { duration: 220; easing.type: Easing.OutCubic }
-            }
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.preferredWidth: 1   // split the row evenly with Disconnect
+                spacing: 4
 
-            ColumnLayout {
-                id: netCol
-                anchors.top: parent.top
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.margins: 10
-                spacing: 8
-
-                // Top toggles
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 8
-
-                    ActionButton {
-                        icon: netRoot.wifiEnabled ? "\uf205" : "\uf204"
-                        text: "Wi-Fi"
-                        active: netRoot.wifiEnabled
-                        busy: netRoot.wifiBusy
-                        onClicked: {
-                            netRoot.wifiBusy = true;
-                            wifiToggleProc.enable = !netRoot.wifiEnabled;
-                            wifiToggleProc.running = true;
-                        }
-                    }
-
-                    ActionButton {
-                        icon: "\uf072"
-                        text: "Airplane"
-                        active: netRoot.flightMode
-                        busy: netRoot.flightBusy
-                        onClicked: {
-                            netRoot.flightBusy = true;
-                            flightToggleProc.enable = netRoot.flightMode; // on -> leave airplane mode
-                            flightToggleProc.running = true;
-                        }
-                    }
-                }
-
-                // Hotspot + settings gear | Connect/Disconnect
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 8
-
-                    RowLayout {
-                        Layout.fillWidth: true
-                        Layout.preferredWidth: 1   // split the row evenly with Disconnect
-                        spacing: 4
-
-                        ActionButton {
-                            icon: "\uf1eb"
-                            text: "Hotspot"
-                            active: netRoot.hotspotActive
-                            busy: netRoot.hotspotBusy
-                            onClicked: netRoot.toggleHotspot()
-                        }
-
-                        Rectangle {
-                            Layout.preferredWidth: 24
-                            Layout.preferredHeight: 32
-                            radius: 6
-                            color: gearMouse.containsMouse || netRoot.hotspotSettingsOpen ? "#313244" : "#1e1e2e"
-                            Text {
-                                anchors.centerIn: parent
-                                text: "\uf013"
-                                color: netRoot.hotspotSettingsOpen ? "#89b4fa" : "#a6adc8"
-                                font.family: "JetBrainsMono Nerd Font"; font.pixelSize: 12
-                            }
-                            MouseArea {
-                                id: gearMouse
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: netRoot.hotspotSettingsOpen = !netRoot.hotspotSettingsOpen
-                            }
-                        }
-                    }
-
-                    ActionButton {
-                        Layout.preferredWidth: 1
-                        icon: netRoot.netType === "none" ? "\uf0c1" : "\uf127"
-                        text: netRoot.netType === "none" ? "Connect" : "Disconnect"
-                        active: netRoot.netType !== "none"
-                        busy: netRoot.linkBusy
-                        onClicked: netRoot.toggleLink()
-                    }
-                }
-
-                // Hotspot settings dropdown: fields are read-only until clicked
-                ColumnLayout {
-                    visible: netRoot.hotspotSettingsOpen
-                    Layout.fillWidth: true
-                    spacing: 4
-
-                    HotspotField {
-                        id: hotspotSsidInput
-                        label: "SSID"
-                        placeholderText: netRoot.hotspotEditing ? "Network name..." : "Not set (click to edit)"
-                        onAccepted: { if (netRoot.hotspotEditing) hotspotPassInput.forceActiveFocus() }
-                        onEditRequested: hotspotSsidInput.forceActiveFocus()
-                    }
-
-                    HotspotField {
-                        id: hotspotPassInput
-                        label: "Pass"
-                        placeholderText: netRoot.hotspotEditing ? "New password..." : "Not set (click to edit)"
-                        echoMode: netRoot.hotspotShowPass ? TextInput.Normal : TextInput.Password
-                        onAccepted: { if (netRoot.hotspotEditing) netRoot.saveHotspot(hotspotSsidInput.text, text) }
-                        onEditRequested: hotspotPassInput.forceActiveFocus()
-                    }
-
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: 4
-
-                        // Save (only does something while editing)
-                        Rectangle {
-                            Layout.fillWidth: true
-                            Layout.preferredWidth: 1
-                            Layout.preferredHeight: 28
-                            radius: 4
-                            opacity: netRoot.hotspotEditing ? 1 : 0.4
-                            color: hsSaveMouse.containsMouse && netRoot.hotspotEditing ? "#b4befe" : "#89b4fa"
-                            Text {
-                                anchors.centerIn: parent; text: "Save"; color: "#11111b"
-                                font.family: "JetBrainsMono Nerd Font"; font.pixelSize: 11; font.bold: true
-                            }
-                            MouseArea {
-                                id: hsSaveMouse
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: !netRoot.hotspotEditing ? Qt.ArrowCursor
-                                           : hotspotPassProc.running ? Qt.WaitCursor : Qt.PointingHandCursor
-                                onClicked: {
-                                    if (netRoot.hotspotEditing)
-                                        netRoot.saveHotspot(hotspotSsidInput.text, hotspotPassInput.text);
-                                }
-                            }
-                        }
-
-                        // Show / hide password
-                        Rectangle {
-                            Layout.fillWidth: true
-                            Layout.preferredWidth: 1
-                            Layout.preferredHeight: 28
-                            radius: 4
-                            color: hsShowMouse.containsMouse ? "#45475a" : "#313244"
-                            RowLayout {
-                                anchors.centerIn: parent
-                                spacing: 6
-                                Text {
-                                    text: netRoot.hotspotShowPass ? "" : ""
-                                    color: "#cdd6f4"
-                                    font.family: "JetBrainsMono Nerd Font"; font.pixelSize: 12
-                                }
-                                Text {
-                                    text: netRoot.hotspotShowPass ? "Hide password" : "Show password"
-                                    color: "#cdd6f4"
-                                    font.family: "JetBrainsMono Nerd Font"; font.pixelSize: 11; font.bold: true
-                                }
-                            }
-                            MouseArea {
-                                id: hsShowMouse
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: netRoot.hotspotShowPass = !netRoot.hotspotShowPass
-                            }
-                        }
-                    }
-                }
-
-                Rectangle { Layout.fillWidth: true; height: 1; color: "#313244" }
-
-                InfoRow {
-                    icon: "\uf0c1"; name: "Type"
-                    value: netRoot.netType === "wifi" ? "Wi-Fi"
-                    : netRoot.netType === "ethernet" ? "Ethernet"
-                    : netRoot.netType === "none" ? "None" : "Other"
-                }
-                InfoRow { icon: "\uf012"; name: "Network"; value: netRoot.netName }
-                InfoRow { icon: "\uf0eb"; name: "IP Addr"; value: netRoot.netIp }
-                InfoRow {
-                    icon: "\uf201"; name: "Signal"
-                    value: netRoot.wifiSignal + "%"
-                    visible: netRoot.netType === "wifi" && !netRoot.hotspotActive
-                }
-                // Hotspot clients: click to show device names
-                ColumnLayout {
-                    visible: netRoot.hotspotActive
-                    Layout.fillWidth: true
-                    spacing: 4
-
-                    Item {
-                        Layout.fillWidth: true
-                        implicitHeight: clientsRow.implicitHeight
-
-                        InfoRow {
-                            id: clientsRow
-                            anchors.left: parent.left
-                            anchors.right: parent.right
-                            icon: "\uf0c0"; name: "Hotspot Clients"
-                            value: netRoot.hotspotClients +
-                                   (netRoot.hotspotClients > 0
-                                    ? (netRoot.hotspotClientsOpen ? "  \uf077" : "  \uf078") : "")
-                        }
-                        MouseArea {
-                            anchors.fill: parent
-                            enabled: netRoot.hotspotClients > 0
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: netRoot.hotspotClientsOpen = !netRoot.hotspotClientsOpen
-                        }
-                    }
-
-                    Repeater {
-                        model: netRoot.hotspotClientsOpen ? netRoot.hotspotClientList : []
-
-                        delegate: Rectangle {
-                            required property var modelData
-                            Layout.fillWidth: true
-                            Layout.preferredHeight: 26
-                            radius: 4
-                            color: "#1e1e2e"
-
-                            RowLayout {
-                                anchors.fill: parent
-                                anchors.leftMargin: 8
-                                anchors.rightMargin: 8
-                                spacing: 8
-
-                                Text {
-                                    text: "\uf10b"; color: "#a6e3a1"
-                                    font.family: "JetBrainsMono Nerd Font"; font.pixelSize: 12
-                                }
-                                Text {
-                                    text: modelData.name || modelData.mac
-                                    color: "#cdd6f4"
-                                    font.family: "JetBrainsMono Nerd Font"; font.pixelSize: 11
-                                    font.bold: modelData.name !== ""
-                                    Layout.fillWidth: true
-                                    elide: Text.ElideRight
-                                }
-                                Text {
-                                    text: modelData.ip || "--"
-                                    color: "#a6adc8"
-                                    font.family: "JetBrainsMono Nerd Font"; font.pixelSize: 11
-                                }
-                            }
-                        }
-                    }
-                }
-
-                Text {
-                    visible: netRoot.lastError !== ""
-                    text: netRoot.lastError
-                    color: "#f38ba8"
-                    font.family: "JetBrainsMono Nerd Font"; font.pixelSize: 11
-                    wrapMode: Text.WordWrap
-                    Layout.fillWidth: true
+                ActionButton {
+                    icon: "\uf1eb"
+                    text: "Hotspot"
+                    active: netRoot.hotspotActive
+                    busy: netRoot.hotspotBusy
+                    onClicked: netRoot.toggleHotspot()
                 }
 
                 Rectangle {
-                    Layout.fillWidth: true; height: 1; color: "#313244"
-                    visible: netRoot.wifiEnabled
-                }
-
-                // Available networks header
-                RowLayout {
-                    visible: netRoot.wifiEnabled
-                    Layout.fillWidth: true
-
+                    Layout.preferredWidth: 24
+                    Layout.preferredHeight: 32
+                    radius: 6
+                    color: gearMouse.containsMouse || netRoot.hotspotSettingsOpen ? "#313244" : "#1e1e2e"
                     Text {
-                        text: "Available Networks"
-                        color: "#cdd6f4"
-                        font.family: "JetBrainsMono Nerd Font"; font.pixelSize: 12; font.bold: true
-                        Layout.fillWidth: true
+                        anchors.centerIn: parent
+                        text: "\uf013"
+                        color: netRoot.hotspotSettingsOpen ? "#89b4fa" : "#a6adc8"
+                        font.family: "JetBrainsMono Nerd Font"; font.pixelSize: 12
                     }
-
-                    Rectangle {
-                        Layout.preferredWidth: 24
-                        Layout.preferredHeight: 24
-                        radius: 4
-                        color: scanMouse.containsMouse ? "#313244" : "transparent"
-
-                        Text {
-                            id: scanIcon
-                            anchors.centerIn: parent
-                            text: "\uf021"
-                            color: netRoot.isScanning ? "#89b4fa" : "#a6adc8"
-                            font.family: "JetBrainsMono Nerd Font"; font.pixelSize: 12
-
-                            RotationAnimator on rotation {
-                                from: 0; to: 360; duration: 1000
-                                loops: Animation.Infinite; running: netRoot.isScanning
-                            }
-                        }
-                        MouseArea {
-                            id: scanMouse
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: netRoot.rescan()
-                        }
+                    MouseArea {
+                        id: gearMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: netRoot.hotspotSettingsOpen = !netRoot.hotspotSettingsOpen
                     }
-                }
-
-                ListView {
-                    id: wifiList
-                    readonly property int maxRows: 5
-                    readonly property real maxListHeight: maxRows * 32 + (maxRows - 1) * spacing
-
-                    visible: netRoot.wifiEnabled && count > 0
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: Math.min(contentHeight, maxListHeight)
-                    clip: true
-                    spacing: 2
-                    boundsBehavior: Flickable.StopAtBounds
-                    model: wifiModel
-                    delegate: WifiDelegate {}
-
-                    add: Transition {
-                        NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 180 }
-                    }
-                    remove: Transition {
-                        NumberAnimation { property: "opacity"; to: 0; duration: 120 }
-                    }
-                    displaced: Transition {
-                        NumberAnimation { property: "y"; duration: 180; easing.type: Easing.OutCubic }
-                    }
-
-                    ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
                 }
             }
+
+            ActionButton {
+                Layout.preferredWidth: 1
+                icon: netRoot.netType === "none" ? "\uf0c1" : "\uf127"
+                text: netRoot.netType === "none" ? "Connect" : "Disconnect"
+                active: netRoot.netType !== "none"
+                busy: netRoot.linkBusy
+                onClicked: netRoot.toggleLink()
+            }
+        }
+
+        // Hotspot settings dropdown: fields are read-only until clicked
+        ColumnLayout {
+            visible: netRoot.hotspotSettingsOpen
+            Layout.fillWidth: true
+            spacing: 4
+
+            HotspotField {
+                id: hotspotSsidInput
+                label: "SSID"
+                placeholderText: netRoot.hotspotEditing ? "Network name..." : "Not set (click to edit)"
+                onAccepted: { if (netRoot.hotspotEditing) hotspotPassInput.forceActiveFocus() }
+                onEditRequested: hotspotSsidInput.forceActiveFocus()
+            }
+
+            HotspotField {
+                id: hotspotPassInput
+                label: "Pass"
+                placeholderText: netRoot.hotspotEditing ? "New password..." : "Not set (click to edit)"
+                echoMode: netRoot.hotspotShowPass ? TextInput.Normal : TextInput.Password
+                onAccepted: { if (netRoot.hotspotEditing) netRoot.saveHotspot(hotspotSsidInput.text, text) }
+                onEditRequested: hotspotPassInput.forceActiveFocus()
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 4
+
+                // Save (only does something while editing)
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.preferredWidth: 1
+                    Layout.preferredHeight: 28
+                    radius: 4
+                    opacity: netRoot.hotspotEditing ? 1 : 0.4
+                    color: hsSaveMouse.containsMouse && netRoot.hotspotEditing ? "#b4befe" : "#89b4fa"
+                    Text {
+                        anchors.centerIn: parent; text: "Save"; color: "#11111b"
+                        font.family: "JetBrainsMono Nerd Font"; font.pixelSize: 11; font.bold: true
+                    }
+                    MouseArea {
+                        id: hsSaveMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: !netRoot.hotspotEditing ? Qt.ArrowCursor
+                                   : hotspotPassProc.running ? Qt.WaitCursor : Qt.PointingHandCursor
+                        onClicked: {
+                            if (netRoot.hotspotEditing)
+                                netRoot.saveHotspot(hotspotSsidInput.text, hotspotPassInput.text);
+                        }
+                    }
+                }
+
+                // Show / hide password
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.preferredWidth: 1
+                    Layout.preferredHeight: 28
+                    radius: 4
+                    color: hsShowMouse.containsMouse ? "#45475a" : "#313244"
+                    RowLayout {
+                        anchors.centerIn: parent
+                        spacing: 6
+                        Text {
+                            text: netRoot.hotspotShowPass ? "" : ""
+                            color: "#cdd6f4"
+                            font.family: "JetBrainsMono Nerd Font"; font.pixelSize: 12
+                        }
+                        Text {
+                            text: netRoot.hotspotShowPass ? "Hide password" : "Show password"
+                            color: "#cdd6f4"
+                            font.family: "JetBrainsMono Nerd Font"; font.pixelSize: 11; font.bold: true
+                        }
+                    }
+                    MouseArea {
+                        id: hsShowMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: netRoot.hotspotShowPass = !netRoot.hotspotShowPass
+                    }
+                }
+            }
+        }
+
+        Rectangle { Layout.fillWidth: true; height: 1; color: "#313244" }
+
+        InfoRow {
+            icon: "\uf0c1"; name: "Type"
+            value: netRoot.netType === "wifi" ? "Wi-Fi"
+            : netRoot.netType === "ethernet" ? "Ethernet"
+            : netRoot.netType === "none" ? "None" : "Other"
+        }
+        InfoRow { icon: "\uf012"; name: "Network"; value: netRoot.netName }
+        InfoRow { icon: "\uf0eb"; name: "IP Addr"; value: netRoot.netIp }
+        InfoRow {
+            icon: "\uf201"; name: "Signal"
+            value: netRoot.wifiSignal + "%"
+            visible: netRoot.netType === "wifi" && !netRoot.hotspotActive
+        }
+        // Hotspot clients: click to show device names
+        ColumnLayout {
+            visible: netRoot.hotspotActive
+            Layout.fillWidth: true
+            spacing: 4
+
+            Item {
+                Layout.fillWidth: true
+                implicitHeight: clientsRow.implicitHeight
+
+                InfoRow {
+                    id: clientsRow
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    icon: "\uf0c0"; name: "Hotspot Clients"
+                    value: netRoot.hotspotClients +
+                           (netRoot.hotspotClients > 0
+                            ? (netRoot.hotspotClientsOpen ? "  \uf077" : "  \uf078") : "")
+                }
+                MouseArea {
+                    anchors.fill: parent
+                    enabled: netRoot.hotspotClients > 0
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: netRoot.hotspotClientsOpen = !netRoot.hotspotClientsOpen
+                }
+            }
+
+            Repeater {
+                model: netRoot.hotspotClientsOpen ? netRoot.hotspotClientList : []
+
+                delegate: Rectangle {
+                    required property var modelData
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 26
+                    radius: 4
+                    color: "#1e1e2e"
+
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: 8
+                        anchors.rightMargin: 8
+                        spacing: 8
+
+                        Text {
+                            text: "\uf10b"; color: "#a6e3a1"
+                            font.family: "JetBrainsMono Nerd Font"; font.pixelSize: 12
+                        }
+                        Text {
+                            text: modelData.name || modelData.mac
+                            color: "#cdd6f4"
+                            font.family: "JetBrainsMono Nerd Font"; font.pixelSize: 11
+                            font.bold: modelData.name !== ""
+                            Layout.fillWidth: true
+                            elide: Text.ElideRight
+                        }
+                        Text {
+                            text: modelData.ip || "--"
+                            color: "#a6adc8"
+                            font.family: "JetBrainsMono Nerd Font"; font.pixelSize: 11
+                        }
+                    }
+                }
+            }
+        }
+
+        Text {
+            visible: netRoot.lastError !== ""
+            text: netRoot.lastError
+            color: "#f38ba8"
+            font.family: "JetBrainsMono Nerd Font"; font.pixelSize: 11
+            wrapMode: Text.WordWrap
+            Layout.fillWidth: true
+        }
+
+        Rectangle {
+            Layout.fillWidth: true; height: 1; color: "#313244"
+            visible: netRoot.wifiEnabled
+        }
+
+        // Available networks header
+        RowLayout {
+            visible: netRoot.wifiEnabled
+            Layout.fillWidth: true
+
+            Text {
+                text: "Available Networks"
+                color: "#cdd6f4"
+                font.family: "JetBrainsMono Nerd Font"; font.pixelSize: 12; font.bold: true
+                Layout.fillWidth: true
+            }
+
+            Rectangle {
+                Layout.preferredWidth: 24
+                Layout.preferredHeight: 24
+                radius: 4
+                color: scanMouse.containsMouse ? "#313244" : "transparent"
+
+                Text {
+                    id: scanIcon
+                    anchors.centerIn: parent
+                    text: "\uf021"
+                    color: netRoot.isScanning ? "#89b4fa" : "#a6adc8"
+                    font.family: "JetBrainsMono Nerd Font"; font.pixelSize: 12
+
+                    RotationAnimator on rotation {
+                        from: 0; to: 360; duration: 1000
+                        loops: Animation.Infinite; running: netRoot.isScanning
+                    }
+                }
+                MouseArea {
+                    id: scanMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: netRoot.rescan()
+                }
+            }
+        }
+
+        ListView {
+            id: wifiList
+            readonly property int maxRows: 5
+            readonly property real maxListHeight: maxRows * 32 + (maxRows - 1) * spacing
+
+            visible: netRoot.wifiEnabled && count > 0
+            Layout.fillWidth: true
+            Layout.preferredHeight: Math.min(contentHeight, maxListHeight)
+            clip: true
+            spacing: 2
+            boundsBehavior: Flickable.StopAtBounds
+            model: wifiModel
+            delegate: WifiDelegate {}
+
+            add: Transition {
+                NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 180 }
+            }
+            remove: Transition {
+                NumberAnimation { property: "opacity"; to: 0; duration: 120 }
+            }
+            displaced: Transition {
+                NumberAnimation { property: "y"; duration: 180; easing.type: Easing.OutCubic }
+            }
+
+            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
         }
     }
 }

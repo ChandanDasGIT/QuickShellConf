@@ -8,42 +8,23 @@ import Quickshell.Services.SystemTray
 import Qt5Compat.GraphicalEffects
 import Quickshell.Hyprland
 
-Rectangle {
+Item {
     id: trayContainer
 
-    property bool wasOpen: false
+    implicitHeight: listColumn.implicitHeight
 
-    implicitWidth: 24
-    implicitHeight: 24
-    radius: 8
-    color: toggleArea.containsMouse || trayPopup.visible
-    ? "#33ffffff"
-    : "#0f000000"
+    // True while this page is on screen in the control panel.
+    property bool active: false
+    // The control panel's window; an app's own menu opens beside it.
+    property var panelWindow: null
+    readonly property var menuWindow: menuPopup
+    signal closeRequested()
 
-    Text {
-        anchors.centerIn: parent
-        text: "\u25BC"
-        font.pixelSize: 16
-        // The \u25BC glyph sits low in its line box; lift it to the bar's centre
-        transform: Translate { y: -2 }
+    function closeMenu() { menuPopup.visible = false }
 
-        // Keeps the same color changing animation you originally had
-        color: trayPopup.visible ? "#ffffff" : "#cfcfcf"
-        Behavior on color { ColorAnimation { duration: 120 } }
-    }
-
-    MouseArea {
-        id: toggleArea
-        anchors.fill: parent
-        hoverEnabled: true
-
-        // With grabFocus, a click outside closes the popup first, so remember
-        // the state at press time to avoid it instantly reopening.
-        onPressed: trayContainer.wasOpen = trayPopup.visible
-        onClicked: {
-            if (!trayContainer.wasOpen)
-                trayPopup.visible = true
-        }
+    onActiveChanged: {
+        if (active) Hyprland.refreshToplevels()
+        else closeMenu()
     }
 
     // Hide tray items whose id/title/tooltip contains any of these (lowercase)
@@ -67,173 +48,135 @@ Rectangle {
         })
     }
 
-    PopupWindow {
-        id: trayPopup
+    Column {
+        id: listColumn
 
-        implicitWidth: 220
-        implicitHeight: listColumn.implicitHeight + 16
+        anchors {
+            left: parent.left
+            right: parent.right
+            top: parent.top
+        }
+        spacing: 2
 
-        color: "transparent"
-        visible: false
-        grabFocus: true
-
-        //anchor.window: Quickshell.windowFor(trayContainer)
-        anchor.item: trayContainer
-        anchor.edges: Edges.Bottom
-        anchor.gravity: Edges.Bottom
-        onVisibleChanged: {
-            if (visible) {
-                BarPopups.opened("tray")
-                Hyprland.refreshToplevels()
-            } else {
-                menuPopup.visible = false
-            }
+        Text {
+            visible: trayModel.values.length === 0
+            text: "No tray items"
+            color: "#777777"
+            font.pixelSize: 13
+            height: 32
+            verticalAlignment: Text.AlignVCenter
         }
 
-        Connections {
-            target: BarPopups
-            function onOpened(name) { if (name !== "tray") trayPopup.visible = false }
-            function onBarPressed(pos) { if (!BarPopups.inside(trayContainer, pos)) trayPopup.visible = false }
-        }
+        Repeater {
+            model: trayModel
 
-        Rectangle {
-            anchors.fill: parent
-            color: "#181818"
-            radius: 10
-            border.width: 1
-            border.color: "#30ffffff"
+            delegate: Rectangle {
+                id: row
 
-            Column {
-                id: listColumn
+                required property var modelData
 
-                anchors {
-                    left: parent.left
-                    right: parent.right
-                    top: parent.top
-                    margins: 8
-                }
-                spacing: 2
-
-                Text {
-                    visible: trayModel.values.length === 0
-                    text: "No tray items"
-                    color: "#777777"
-                    font.pixelSize: 13
-                    height: 32
-                    verticalAlignment: Text.AlignVCenter
+                // Each row keeps its own handle on the app's menu
+                QsMenuOpener {
+                    id: rowMenu
+                    menu: row.modelData.hasMenu ? row.modelData.menu : null
                 }
 
-                Repeater {
-                    model: trayModel
+                // Trigger the menu's "Open/Show/Restore" entry; fall back to activate()
+                function norm(s) { return (s || "").toLowerCase().replace(/[^a-z0-9]/g, "") }
 
-                    delegate: Rectangle {
-                        id: row
-
-                        required property var modelData
-
-                        // Each row keeps its own handle on the app's menu
-                        QsMenuOpener {
-                            id: rowMenu
-                            menu: row.modelData.hasMenu ? row.modelData.menu : null
+                // Find an already-open window for this tray app
+                function findWindow() {
+                    const keys = [row.modelData.id, row.modelData.title, row.modelData.tooltipTitle]
+                    .map(norm).filter(function(k) { return k.length >= 3 });
+                    const wins = Hyprland.toplevels.values;
+                    for (let i = 0; i < wins.length; i++) {
+                        const o = wins[i].lastIpcObject;
+                        if (!o) continue;
+                        const cls = norm(o.class);
+                        const init = norm(o.initialClass);
+                        for (let k = 0; k < keys.length; k++) {
+                            if (!keys[k]) continue;
+                            if ((cls && (cls.indexOf(keys[k]) >= 0 || keys[k].indexOf(cls) >= 0))
+                                || (init && (init.indexOf(keys[k]) >= 0 || keys[k].indexOf(init) >= 0)))
+                                return wins[i];
                         }
+                    }
+                    return null;
+                }
 
-                        // Trigger the menu's "Open/Show/Restore" entry; fall back to activate()
-                        function norm(s) { return (s || "").toLowerCase().replace(/[^a-z0-9]/g, "") }
+                function openApp() {
+                    const win = findWindow();
+                    if (win) {
+                        Hyprland.dispatch('hl.dsp.focus({ window = "address:0x' + win.address + '" })');
+                        return;
+                    }
 
-                        // Find an already-open window for this tray app
-                        function findWindow() {
-                            const keys = [row.modelData.id, row.modelData.title, row.modelData.tooltipTitle]
-                            .map(norm).filter(function(k) { return k.length >= 3 });
-                            const wins = Hyprland.toplevels.values;
-                            for (let i = 0; i < wins.length; i++) {
-                                const o = wins[i].lastIpcObject;
-                                if (!o) continue;
-                                const cls = norm(o.class);
-                                const init = norm(o.initialClass);
-                                for (let k = 0; k < keys.length; k++) {
-                                    if (!keys[k]) continue;
-                                    if ((cls && (cls.indexOf(keys[k]) >= 0 || keys[k].indexOf(cls) >= 0))
-                                        || (init && (init.indexOf(keys[k]) >= 0 || keys[k].indexOf(init) >= 0)))
-                                        return wins[i];
-                                }
-                            }
-                            return null;
+                    // No open window: trigger the menu's Open/Show entry, else activate()
+                    const entries = rowMenu.children ? rowMenu.children.values : [];
+                    for (let i = 0; i < entries.length; i++) {
+                        const e = entries[i];
+                        if (e.isSeparator || !e.enabled) continue;
+                        const t = (e.text || "").toLowerCase();
+                        if (/hide|close|quit|exit/.test(t)) continue;
+                        if (/open|show|restore/.test(t)) {
+                            e.triggered();
+                            return;
                         }
+                    }
+                    row.modelData.activate();
+                }
 
-                        function openApp() {
-                            const win = findWindow();
-                            if (win) {
-                                Hyprland.dispatch('hl.dsp.focus({ window = "address:0x' + win.address + '" })');
-                                return;
+                width: listColumn.width
+                height: 32
+                radius: 6
+                color: rowMouse.containsMouse ? "#25ffffff" : "transparent"
+
+                RowLayout {
+                    anchors.fill: parent
+                    anchors.leftMargin: 10
+                    anchors.rightMargin: 10
+                    spacing: 10
+
+                    IconImage {
+                        Layout.preferredWidth: 18
+                        Layout.preferredHeight: 18
+                        source: row.modelData.icon
+                        mipmap: true
+                    }
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: row.modelData.tooltipTitle
+                        || row.modelData.title
+                        || row.modelData.id
+                        color: "#ffffff"
+                        font.pixelSize: 13
+                        elide: Text.ElideRight
+                    }
+                }
+
+                MouseArea {
+                    id: rowMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    acceptedButtons: Qt.LeftButton | Qt.RightButton
+
+                    onClicked: (mouse) => {
+                        if (mouse.button === Qt.RightButton || row.modelData.onlyMenu) {
+                            if (row.modelData.hasMenu) {
+                                var p = row.mapToItem(null, 0, 0)
+                                menuPopup.openFor(row.modelData.menu, p.y, row.height)
                             }
-
-                            // No open window: trigger the menu's Open/Show entry, else activate()
-                            const entries = rowMenu.children ? rowMenu.children.values : [];
-                            for (let i = 0; i < entries.length; i++) {
-                                const e = entries[i];
-                                if (e.isSeparator || !e.enabled) continue;
-                                const t = (e.text || "").toLowerCase();
-                                if (/hide|close|quit|exit/.test(t)) continue;
-                                if (/open|show|restore/.test(t)) {
-                                    e.triggered();
-                                    return;
-                                }
-                            }
-                            row.modelData.activate();
-                        }
-
-                        width: listColumn.width
-                        height: 32
-                        radius: 6
-                        color: rowMouse.containsMouse ? "#25ffffff" : "transparent"
-
-                        RowLayout {
-                            anchors.fill: parent
-                            anchors.leftMargin: 10
-                            anchors.rightMargin: 10
-                            spacing: 10
-
-                            IconImage {
-                                Layout.preferredWidth: 18
-                                Layout.preferredHeight: 18
-                                source: row.modelData.icon
-                                mipmap: true
-                            }
-
-                            Text {
-                                Layout.fillWidth: true
-                                text: row.modelData.tooltipTitle
-                                || row.modelData.title
-                                || row.modelData.id
-                                color: "#ffffff"
-                                font.pixelSize: 13
-                                elide: Text.ElideRight
-                            }
-                        }
-
-                        MouseArea {
-                            id: rowMouse
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            acceptedButtons: Qt.LeftButton | Qt.RightButton
-
-                            onClicked: (mouse) => {
-                                if (mouse.button === Qt.RightButton || row.modelData.onlyMenu) {
-                                    if (row.modelData.hasMenu) {
-                                        var p = row.mapToItem(null, 0, 0)
-                                        menuPopup.openFor(row.modelData.menu, p.y, row.height)
-                                    }
-                                } else {
-                                    row.openApp()
-                                    trayPopup.visible = false
-                                }
-                            }
+                        } else {
+                            row.openApp()
+                            trayContainer.closeRequested()
                         }
                     }
                 }
             }
         }
     }
+
     PopupWindow {
         id: menuPopup
 
@@ -244,16 +187,16 @@ Rectangle {
 
         color: "transparent"
         visible: false
-        grabFocus: true
 
-        anchor.window: trayPopup
-        anchor.edges: Edges.Top | Edges.Right
-        anchor.gravity: Edges.Bottom | Edges.Right
+        // Opens to the left: the panel sits near the right edge of the screen.
+        anchor.window: trayContainer.panelWindow
+        anchor.edges: Edges.Top | Edges.Left
+        anchor.gravity: Edges.Bottom | Edges.Left
 
         function openFor(menu, y, h) {
             visible = false
             trayMenu = menu
-            anchor.rect.x = trayPopup.implicitWidth
+            anchor.rect.x = 0
             anchor.rect.y = y
             anchor.rect.width = 1
             anchor.rect.height = h
@@ -351,7 +294,7 @@ Rectangle {
                                 onClicked: {
                                     menuItem.modelData.triggered()
                                     // Also closes menuPopup, which deletes this row, so it must be the last line
-                                    trayPopup.visible = false
+                                    trayContainer.closeRequested()
                                 }
                             }
                         }
