@@ -6,7 +6,8 @@ My [Quickshell](https://quickshell.org) setup for Hyprland, used on Fedora and A
 
 | Module | What it does |
 |---|---|
-| **Bar** | Workspaces, cava visualiser, clock and calendar (opens Merkuro), network speed, Wi-Fi with hotspot settings, Bluetooth, CPU / RAM / GPU stats and free space per drive, fan speed, volume (opens pavucontrol), system tray, Notes popup. One popup open at a time |
+| **Bar** | Workspaces, cava visualiser, clock and calendar (opens Merkuro), network speed, workspace picker and wallpaper buttons, battery, power menu. One popup open at a time |
+| **Control panel** | Opens from the network / Bluetooth / volume button in the bar (scroll for volume, right-click to mute). Wi-Fi and Bluetooth tiles (click to turn on or off, right-click for details and hotspot settings), volume (click its icon for devices and per-app volumes), brightness, virtual keyboard, Notes, system stats, tray apps, and PureXP on / off for the ViewSonic XG2431 |
 | **App launcher** | Fuzzy app search with recently used apps |
 | **Notifications** | Notification daemon (replaces swaync) |
 | **File search** | Spotlight-style search over home and mounted drives, filterable by folders, music, video and documents |
@@ -67,7 +68,7 @@ sudo pacman -S --needed \
     quickshell qt6-5compat qt6-declarative qt6-wayland qt6-imageformats \
     ttf-jetbrains-mono-nerd papirus-icon-theme \
     pipewire wireplumber ydotool upower \
-    cava playerctl pavucontrol jq fd xdg-utils merkuro
+    cava playerctl pavucontrol jq fd xdg-utils merkuro ddcutil
 ```
 
 **Fedora**
@@ -81,7 +82,7 @@ sudo dnf install -y \
     qt6-qt5compat qt6-qtdeclarative qt6-qtwayland qt6-qtimageformats \
     nerd-fonts-JetBrainsMono papirus-icon-theme \
     pipewire wireplumber ydotool upower \
-    cava playerctl pavucontrol jq fd-find xdg-utils merkuro
+    cava playerctl pavucontrol jq fd-find xdg-utils merkuro ddcutil
 ```
 
 ## Setup
@@ -90,6 +91,7 @@ sudo dnf install -y \
 - **Wallpapers:** put them in `~/Pictures/Wallpapers/`. Each sub-folder is a theme.
 - **File search:** folders to skip go in `modules/SearchFiles/exclusions`, file extensions to show go in `modules/SearchFiles/filter`. Folders are always shown.
 - **Virtual keyboard:** needs the ydotool daemon running. See [YDoTool.txt](YDoTool.txt).
+- **Brightness:** laptop screens need nothing extra. External monitors need `ddcutil` and DDC/CI turned on in the monitor's menu; the slider is hidden if `ddcutil detect` doesn't find the monitor.
 
 ## Keybindings
 
@@ -129,7 +131,7 @@ Every IPC target, called with `qs ipc call <target> toggle`:
 ├── YDoTool.txt               # ydotool setup for the virtual keyboard
 └── modules/
     ├── applauncher/          # App launcher
-    ├── bar/                  # Bar, its sections and popups (Network, Bluetooth, SysUtil, Notes, Tray, ...)
+    ├── bar/                  # Bar, its sections and popups (ControlCenter, Network, Bluetooth, Brightness, ...)
     │   ├── Notes/            # Notes tabs (every .txt file is a tab)
     │   └── cava/             # cava config for the bar visualiser
     ├── dock/                 # Dock and All Apps
