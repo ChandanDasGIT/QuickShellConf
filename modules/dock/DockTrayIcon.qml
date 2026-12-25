@@ -26,7 +26,7 @@ Item {
     }
 
     function openApp() {
-        const win = dock.trayWindowFor(modelData, true);
+        const win = dock.trayWindowFor(modelData);
         if (win) {
             dock.focusWindow(win);
             return;
@@ -105,7 +105,7 @@ Item {
         height: trayIcon.size
         sourceSize: Qt.size(dock.maxIconSize, dock.maxIconSize)
         fillMode: Image.PreserveAspectFit
-        source: trayIcon.modelData.icon
+        source: dock.trayIconFor(trayIcon.modelData)
         asynchronous: true
         opacity: trayIcon.appear
         scale: trayIcon.appear

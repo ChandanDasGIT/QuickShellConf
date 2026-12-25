@@ -1,5 +1,5 @@
 // macOS-style dock: pinned apps first, then running apps that are not pinned, then All Apps,
-// then tray apps that have no open window.
+// then tray apps.
 // Each app is a DockAppIcon; the All Apps icon is AllAppsButton; each tray app is a DockTrayIcon.
 // Hidden until the mouse rests on the bottom screen edge (or Super+Tab via IPC "dock").
 // Right-click an app to pin or unpin it. Pins live in $XDG_STATE_HOME/quickshell/dock-pinned.json
@@ -107,8 +107,10 @@ PanelWindow {
         readonly property color closeHover: "#e64553"
     }
 
+    // Reading the app list makes callers look again once it has loaded or changed;
+    // byId and heuristicLookup alone don't.
     function entryFor(appId) {
-        if (!appId) return null;
+        if (!appId || DesktopEntries.applications.values.length === 0) return null;
         return DesktopEntries.byId(appId) || DesktopEntries.heuristicLookup(appId) || null;
     }
 
@@ -136,25 +138,44 @@ PanelWindow {
         "wayland to x"
     ]
 
-    // Tray apps with no window on a normal workspace; one with a window shows with the running apps.
     readonly property var trayApps: SystemTray.items.values.filter(item => {
         const hay = ((item.id || "") + " " + (item.title || "") + " " + (item.tooltipTitle || "")).toLowerCase();
-        if (trayHiddenPatterns.some(p => hay.indexOf(p) >= 0)) return false;
-        return trayWindowFor(item, false) === null;
+        return !trayHiddenPatterns.some(p => hay.indexOf(p) >= 0);
     })
 
     function trayNorm(s) {
         return (s || "").toLowerCase().replace(/[^a-z0-9]/g, "");
     }
 
-    // A window of this tray app, matched by name against its window class; anyWorkspace also
-    // looks on special workspaces.
-    function trayWindowFor(item, anyWorkspace) {
+    // The app's own icon, matched by name; tray images are often only 22-24 px. An exact name
+    // wins, then the longest name the tray name starts with ("discord_status_icon_1").
+    // Falls back to the tray image.
+    function trayIconFor(item) {
+        const keys = [item.id, item.title, item.tooltipTitle].map(trayNorm).filter(k => k.length >= 3);
+        const apps = DesktopEntries.applications.values;
+        let best = null;
+        let bestScore = 0;
+        for (let i = 0; i < apps.length; i++) {
+            const names = [apps[i].id, apps[i].id.split(".").pop(), apps[i].name].map(trayNorm);
+            for (const name of names) {
+                const score = keys.indexOf(name) !== -1 ? 1000
+                    : (name.length >= 4 && keys.some(k => k.startsWith(name))) ? name.length : 0;
+                if (score > bestScore) {
+                    best = apps[i];
+                    bestScore = score;
+                }
+            }
+        }
+        return (best && best.icon && Quickshell.iconPath(best.icon, true)) || item.icon;
+    }
+
+    // A window of this tray app on any workspace, matched by name against its window class.
+    function trayWindowFor(item) {
         const keys = [item.id, item.title, item.tooltipTitle].map(trayNorm).filter(k => k.length >= 3);
         const wins = Hyprland.toplevels.values;
         for (let i = 0; i < wins.length; i++) {
             const w = wins[i];
-            if (!(anyWorkspace ? w.wayland != null : onNormalWorkspace(w))) continue;
+            if (w.wayland == null) continue;
             const o = w.lastIpcObject || {};
             const names = [w.wayland.appId, o.class, o.initialClass].map(trayNorm).filter(n => n.length > 0);
             for (let k = 0; k < keys.length; k++) {

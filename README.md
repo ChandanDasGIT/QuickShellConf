@@ -14,7 +14,7 @@ My [Quickshell](https://quickshell.org) setup for Hyprland, used on Fedora and A
 | **Wallpaper selector** | Card carousel of wallpapers, grouped into themes by folder; the chosen theme (or All) is remembered |
 | **Workspace picker** | Grid of workspaces with window shelf; swap workspaces' contents |
 | **Virtual keyboard** | On-screen keyboard that types through ydotool |
-| **Dock** | macOS-style app dock: pinned and running apps, magnification, right-click to pin or unpin, window thumbnails on hover (click to focus, ✕ to close). Tray apps with no open window sit after All Apps (click to open, right-click for their menu). All Apps button opens an A–Z grid or list of every app, with search and pinning. Hidden until the mouse rests on the bottom screen edge. Pins and the All Apps view are saved in `~/.local/state/quickshell/` |
+| **Dock** | macOS-style app dock: pinned and running apps, magnification, right-click to pin or unpin, window thumbnails on hover (click to focus, ✕ to close). Tray apps sit after All Apps (click to open, right-click for their menu). All Apps button opens an A–Z grid or list of every app, with search and pinning. Hidden until the mouse rests on the bottom screen edge. Pins and the All Apps view are saved in `~/.local/state/quickshell/` |
 | **Shell Settings** | App to turn components on or off and record their shortcuts |
 
 ## Install Quickshell
