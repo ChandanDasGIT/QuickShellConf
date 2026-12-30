@@ -7,7 +7,7 @@ My [Quickshell](https://quickshell.org) setup for Hyprland, used on Fedora and A
 | Module | What it does |
 |---|---|
 | **Bar** | Workspaces, cava visualiser, clock and calendar (opens Merkuro), network speed, workspace picker and wallpaper buttons, battery, power menu. One popup open at a time |
-| **Control panel** | Opens from the network / Bluetooth / volume button in the bar (scroll for volume, right-click to mute). Wi-Fi and Bluetooth tiles (click to turn on or off, right-click for details and hotspot settings), volume (click its icon for devices and per-app volumes), brightness, virtual keyboard, Notes, system stats, tray apps, and PureXP on / off for the ViewSonic XG2431 |
+| **Control panel** | Opens from the network / Bluetooth / volume button in the bar (scroll for volume, right-click to mute). Wi-Fi and Bluetooth tiles (click for on / off, details and hotspot settings), volume (click its icon for devices and per-app volumes), brightness, virtual keyboard, Notes, system stats, tray apps, and PureXP on / off for the ViewSonic XG2431 |
 | **App launcher** | Fuzzy app search with recently used apps |
 | **Notifications** | Notification daemon (replaces swaync) |
 | **File search** | Spotlight-style search over home and mounted drives, filterable by folders, music, video and documents |
