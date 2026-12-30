@@ -1,7 +1,7 @@
 // Bar button (live network, Bluetooth and volume icons) and the panel it opens: tiles and
 // sliders on the main page, and one page each for network, Bluetooth, volume, stats and tray.
 // Button: scroll changes the volume, right click mutes.
-// Network / Bluetooth tiles: left click turns the radio on/off, right click opens the page.
+// Network / Bluetooth tiles: left click opens the page.
 import QtQuick
 import QtQuick.Layouts
 import Quickshell
@@ -125,7 +125,6 @@ Item {
         property string status: ""
         property bool on: false
         property bool busy: false
-        signal toggled()
         signal detailsRequested()
 
         Layout.fillWidth: true
@@ -186,12 +185,8 @@ Item {
             id: tileMouse
             anchors.fill: parent
             hoverEnabled: true
-            acceptedButtons: Qt.LeftButton | Qt.RightButton
             cursorShape: Qt.PointingHandCursor
-            onClicked: mouse => {
-                if (mouse.button === Qt.RightButton) tile.detailsRequested();
-                else if (!tile.busy) tile.toggled();
-            }
+            onClicked: tile.detailsRequested()
         }
     }
 
@@ -462,7 +457,6 @@ Item {
                             status: network.netName
                             on: network.wifiEnabled
                             busy: network.wifiBusy
-                            onToggled: network.toggleWifi()
                             onDetailsRequested: root.page = "network"
                         }
                         RadioTile {
@@ -473,7 +467,6 @@ Item {
                                 : bluetooth.btPowered ? "On" : "Off"
                             on: bluetooth.btPowered
                             busy: bluetooth.btBusy
-                            onToggled: bluetooth.togglePower()
                             onDetailsRequested: root.page = "bluetooth"
                         }
                     }
