@@ -1,5 +1,5 @@
-// One app in the dock: icon, running dot, magnification, add / reorder animation,
-// left-click to open or focus, right-click to pin or unpin, drag to reorder pins (or drag a
+// One app, or pinned file or folder (DockFileIcon), in the dock: icon, running dot, magnification, add / reorder animation,
+// left-click to open or focus, right-click for a menu (open, pin, close all), drag to reorder pins (or drag a
 // running app into the pinned group to pin it), and the hover popup with a live thumbnail
 // per window (click to focus, × to close).
 import QtQuick
@@ -15,24 +15,27 @@ Item {
     required property int index
 
     readonly property string key: modelData
-    readonly property var entry: dock.entryFor(key)
+    readonly property bool isFile: dock.isFileKey(key)
+    readonly property var entry: isFile ? null : dock.entryFor(key)
     readonly property var windows: dock.windowsFor(key)
     readonly property bool running: windows.length > 0
     readonly property bool focused: windows.some(w => w.activated)
     // While dragging this follows the live order, so the badge shows where the drop will pin.
     readonly property bool isPinned: dock.shownPins.indexOf(key) !== -1
     readonly property bool dragging: dock.dragKey === key
+    // A file still being dragged in from another app, shown where it would be pinned.
+    readonly property bool dropPreview: dock.dropFiles.indexOf(key) !== -1
     // Keeps the dragged icon under the pointer as the row reorders around it.
     readonly property real dragOffset: dock.dragPointerRowX - (x + slot.x + slot.width / 2)
     readonly property string appId: running ? windows[0].wayland.appId : key
-    readonly property string label: entry ? entry.name : appId
+    readonly property string label: isFile ? file.name : entry ? entry.name : appId
     readonly property bool hovered: appMouse.containsMouse
     readonly property bool popupHovered: previewHover.hovered
 
     // Preview: shown after the mouse rests on the icon, kept while the mouse
     // is on the icon or the popup, with a short grace to cross between them.
     property bool previewReady: false
-    readonly property bool showPreview: previewReady && dock.revealed && dock.dragKey === ""
+    readonly property bool showPreview: previewReady && dock.revealed && !dock.menuOpen && dock.dragKey === ""
         && (hovered || popupHovered || previewGrace.running)
 
     function updatePreview() {
@@ -52,10 +55,9 @@ Item {
     // Removed (e.g. its last window was closed) while the mouse was on its popup.
     Component.onDestruction: if (popupHovered) dock.popupHover = false
 
-    readonly property bool afterPinSeparator: dock.showPinSeparator && index >= dock.shownPins.length
-    readonly property int leadingGap: (dock.showPinSeparator && index === dock.shownPins.length) ? dock.pinSeparatorBlock : 0
+    readonly property int leadingGap: dock.separatorsAt.indexOf(index) !== -1 ? dock.separatorWidth + dock.iconGap : 0
     readonly property real centre: index * (dock.iconSize + dock.iconGap) + dock.iconSize / 2
-        + (afterPinSeparator ? dock.pinSeparatorBlock : 0)
+        + dock.separatorsAt.filter(i => i <= index).length * (dock.separatorWidth + dock.iconGap)
     readonly property real size: dock.iconSize
         + (dock.maxIconSize - dock.iconSize) * dock.magnify * dock.falloff(Math.abs(dock.mouseBaseX - centre))
 
@@ -139,9 +141,9 @@ Item {
         height: app.size
         sourceSize: Qt.size(dock.maxIconSize, dock.maxIconSize)
         fillMode: Image.PreserveAspectFit
-        source: dock.iconPathFor(app.entry, app.appId)
+        source: app.isFile ? file.iconSource : dock.iconPathFor(app.entry, app.appId)
         asynchronous: true
-        opacity: app.appear
+        opacity: app.appear * (app.dropPreview ? 0.5 : 1)
         scale: app.appear * (app.dragging ? 1.1 : 1)
         transformOrigin: Item.Bottom
         anchors.bottomMargin: app.dragging ? 6 : 0
@@ -200,10 +202,7 @@ Item {
 
         onPressed: mouse => {
             dragged = false;
-            if (mouse.button === Qt.RightButton) {
-                if (app.entry || app.isPinned) dock.togglePin(app.key);
-                return;
-            }
+            if (mouse.button === Qt.RightButton) return;
             pressX = rowX(mouse);
         }
         onPositionChanged: mouse => {
@@ -229,10 +228,37 @@ Item {
         }
         onCanceled: if (dragged) dock.endDrag()
         onClicked: mouse => {
-            if (mouse.button !== Qt.LeftButton || dragged) return;
+            if (dragged) return;
             app.previewReady = false;
-            dock.activateApp(app.entry, app.windows);
+            if (mouse.button === Qt.RightButton) {
+                appMenu.visible = true;
+                return;
+            }
+            if (app.isFile) file.open();
+            else dock.activateApp(app.entry, app.windows);
         }
+    }
+
+    DockFileIcon {
+        id: file
+        dock: app.dock
+        path: app.isFile ? app.key : ""
+    }
+
+    readonly property var menuEntries: {
+        if (isFile) return file.menuEntries;
+        const list = [];
+        if (entry) list.push({ text: running ? "New window" : "Open", run: () => entry.execute() });
+        if (entry || isPinned) list.push({ text: isPinned ? "Unpin from Dock" : "Pin to Dock", run: () => dock.togglePin(key) });
+        if (running) list.push({ text: "Close all", run: () => dock.killWindows(windows) });
+        return list;
+    }
+
+    DockMenu {
+        id: appMenu
+        dockWindow: app.dock
+        target: slot
+        entries: app.menuEntries
     }
 
     Timer {

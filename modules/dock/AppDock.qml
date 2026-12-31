@@ -1,8 +1,9 @@
-// macOS-style dock: pinned apps first, then running apps that are not pinned, then All Apps,
+// macOS-style dock: pinned apps, pinned files, running apps that are not pinned, All Apps,
 // then tray apps.
 // Each app is a DockAppIcon; the All Apps icon is AllAppsButton; each tray app is a DockTrayIcon.
 // Hidden until the mouse rests on the bottom screen edge (or Super+Tab via IPC "dock").
-// Right-click an app to pin or unpin it. Pins live in $XDG_STATE_HOME/quickshell/dock-pinned.json
+// Right-click an app for its menu (DockMenu). Files and folders dropped on the dock are pinned
+// too, saved as full paths after the app ids. Pins live in $XDG_STATE_HOME/quickshell/dock-pinned.json
 // (default ~/.local/state).
 import QtQuick
 import QtQuick.Effects
@@ -35,6 +36,10 @@ PanelWindow {
     property bool hoverOpen: false
     // True while the mouse is over a window-preview popup (a separate surface from the dock).
     property bool popupHover: false
+    // True while an app's right-click menu is open; the dock stays shown.
+    property bool menuOpen: false
+    // True while files are dragged over the dock from another app.
+    readonly property bool fileDrag: fileDrop.containsDrag
     // Set after a window is closed from a thumbnail: the dock stays shown until the mouse
     // comes back onto it (and then hides normally) or holdTimer runs out.
     property bool holdOpen: false
@@ -44,7 +49,10 @@ PanelWindow {
     property string dragKey: ""
     property var dragOrder: null
     property real dragPointerRowX: 0
-    readonly property var shownPins: dragOrder !== null ? dragOrder : pinned
+    // Files dragged in from another app: the pin order with them in it (null otherwise).
+    property var dropOrder: null
+    property var dropFiles: []
+    readonly property var shownPins: dragOrder || dropOrder || pinned
     // Icons appearing during startup don't animate in.
     property bool animateChanges: false
     readonly property bool revealed: forcedOpen || hoverOpen
@@ -65,9 +73,17 @@ PanelWindow {
 
     // Layout of the un-magnified row: apps, separator (only when there are apps), All Apps.
     readonly property int separatorBlock: appKeys.length > 0 ? separatorWidth + iconGap : 0
-    // Line between pinned apps and running apps that aren't pinned, drawn by the first unpinned app.
-    readonly property bool showPinSeparator: shownPins.length > 0 && appKeys.length > shownPins.length
-    readonly property int pinSeparatorBlock: showPinSeparator ? separatorWidth + iconGap : 0
+    // Lines between pinned apps, pinned files and running apps that aren't pinned, each drawn
+    // by the first icon after it.
+    readonly property int pinnedAppCount: shownPins.filter(k => !isFileKey(k)).length
+    readonly property var separatorsAt: {
+        const at = [];
+        if (pinnedAppCount > 0 && shownPins.length > pinnedAppCount) at.push(pinnedAppCount);
+        if (shownPins.length > 0 && appKeys.length > shownPins.length) at.push(shownPins.length);
+        return at;
+    }
+    readonly property int pinSeparatorBlock: separatorsAt.length * (separatorWidth + iconGap)
+    readonly property int fileGroupStart: pinnedAppCount * (iconSize + iconGap) + (pinnedAppCount > 0 ? separatorWidth + iconGap : 0)
     readonly property real allAppsCentre: appKeys.length * (iconSize + iconGap) + pinSeparatorBlock + separatorBlock + iconSize / 2
     // Tray apps after All Apps, behind their own separator.
     readonly property int trayBlock: trayApps.length > 0 ? 2 * iconGap + separatorWidth + trayApps.length * (iconSize + iconGap) - iconGap : 0
@@ -229,25 +245,57 @@ PanelWindow {
         focusWindow(windows[(i + 1) % windows.length]);
     }
 
+    // Force-kills the processes that own these windows. The pids are looked up fresh,
+    // because lastIpcObject can be out of date.
+    function killWindows(windows) {
+        if (killLookup.running) return;
+        killLookup.addresses = windows.map(w => "0x" + w.address);
+        killLookup.running = true;
+    }
+
+    Process {
+        id: killLookup
+        property var addresses: []
+        command: ["hyprctl", "clients", "-j"]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                let clients = [];
+                try {
+                    clients = JSON.parse(text);
+                } catch (e) {
+                    console.warn("AppDock: cannot read the window list: " + e);
+                    return;
+                }
+                const pids = clients.filter(c => killLookup.addresses.indexOf(c.address) !== -1 && c.pid > 1)
+                    .map(c => String(c.pid));
+                if (pids.length > 0) Quickshell.execDetached(["kill", "-KILL"].concat([...new Set(pids)]));
+            }
+        }
+    }
+
     function startDrag(key) {
         dragKey = key;
         dragOrder = pinned.slice();
     }
 
-    // baseX: pointer x in the un-magnified row. A pinned app moves within the pinned group;
+    // baseX: pointer x in the un-magnified row. A pinned app or file moves within its own group;
     // an unpinned app joins it when dropped left of the middle of the slot after the last pin.
     function updateDrag(baseX) {
         if (dragKey === "") return;
         const slot = iconSize + iconGap;
-        const others = pinned.filter(k => k !== dragKey);
+        const isFile = isFileKey(dragKey);
+        const others = pinned.filter(k => k !== dragKey && isFileKey(k) === isFile);
+        const otherGroup = pinned.filter(k => isFileKey(k) !== isFile);
+        const groupX = isFile ? baseX - fileGroupStart : baseX;
         const wasPinned = pinned.indexOf(dragKey) !== -1;
         const inGroup = wasPinned || baseX < (others.length + 0.5) * slot;
         const order = others.slice();
         if (inGroup) {
-            const idx = Math.max(0, Math.min(others.length, Math.floor(baseX / slot)));
+            const idx = Math.max(0, Math.min(others.length, Math.floor(groupX / slot)));
             order.splice(idx, 0, dragKey);
         }
-        if (JSON.stringify(order) !== JSON.stringify(dragOrder)) dragOrder = order;
+        const all = grouped(order.concat(otherGroup));
+        if (JSON.stringify(all) !== JSON.stringify(dragOrder)) dragOrder = all;
     }
 
     function endDrag() {
@@ -259,14 +307,55 @@ PanelWindow {
             pinned = order;
             mkdirProc.running = true;
         }
-        if (hoverOpen && !mouseInside && !popupHover) hideTimer.restart();
+        if (hoverOpen && !mouseInside && !popupHover && !menuOpen) hideTimer.restart();
+    }
+
+    function isFileKey(key) {
+        return key.startsWith("/");
+    }
+
+    function filePaths(urls) {
+        return Array.from(urls).map(u => String(u)).filter(u => u.startsWith("file:///"))
+            .map(u => decodeURIComponent(u.slice(7)).replace(/(.)\/+$/, "$1"));
+    }
+
+    // Pinned apps first, then pinned files and folders.
+    function grouped(keys) {
+        return keys.filter(k => !isFileKey(k)).concat(keys.filter(isFileKey));
+    }
+
+    // Files dragged over the dock: shows them in the file group, centred on the pointer.
+    // fromCentre: pointer x from the middle of the dock, which stays put as the dock grows.
+    function previewDrop(paths, fromCentre) {
+        const added = [...new Set(paths)];
+        const others = pinned.filter(k => added.indexOf(k) === -1);
+        const files = others.filter(isFileKey);
+        // Put at the end first, so the sizes used below already include the new icons.
+        if (dropFiles.length === 0) {
+            dropOrder = others.concat(added);
+            dropFiles = added;
+        }
+        const x = fromCentre + baseRowWidth / 2 - fileGroupStart;
+        const at = Math.max(0, Math.min(files.length, Math.floor(x / (iconSize + iconGap) - (added.length - 1) / 2)));
+        files.splice(at, 0, ...added);
+        const order = others.filter(k => !isFileKey(k)).concat(files);
+        if (JSON.stringify(order) !== JSON.stringify(dropOrder)) dropOrder = order;
+    }
+
+    function endDrop(pin) {
+        if (dropOrder !== null && pin) {
+            pinned = dropOrder;
+            mkdirProc.running = true;
+        }
+        dropOrder = null;
+        dropFiles = [];
     }
 
     function togglePin(key) {
         const p = pinned.slice();
         const i = p.indexOf(key);
         if (i === -1) p.push(key); else p.splice(i, 1);
-        pinned = p;
+        pinned = grouped(p);
         mkdirProc.running = true;
     }
 
@@ -290,25 +379,40 @@ PanelWindow {
             if (!revealed) revealTimer.restart();
         } else {
             revealTimer.stop();
-            if (hoverOpen && !popupHover) hideTimer.restart();
+            if (hoverOpen && !popupHover && !menuOpen) hideTimer.restart();
         }
     }
 
     onPopupHoverChanged: {
         if (popupHover) hideTimer.stop();
-        else if (hoverOpen && !mouseInside) hideTimer.restart();
+        else if (hoverOpen && !mouseInside && !menuOpen) hideTimer.restart();
+    }
+
+    onMenuOpenChanged: {
+        if (menuOpen) hideTimer.stop();
+        else if (hoverOpen && !mouseInside && !popupHover) hideTimer.restart();
+    }
+
+    onFileDragChanged: {
+        if (fileDrag) {
+            hideTimer.stop();
+            if (!revealed) revealTimer.restart();
+        } else {
+            if (!mouseInside) revealTimer.stop();
+            if (hoverOpen && !mouseInside && !popupHover && !menuOpen) hideTimer.restart();
+        }
     }
 
     Timer {
         id: revealTimer
         interval: dock.revealDelay
-        onTriggered: if (dock.mouseInside) dock.hoverOpen = true
+        onTriggered: if (dock.mouseInside || dock.fileDrag) dock.hoverOpen = true
     }
 
     Timer {
         id: hideTimer
         interval: dock.hideDelay
-        onTriggered: if (!dock.mouseInside && !dock.popupHover && !dock.holdOpen && dock.dragKey === "") dock.hoverOpen = false
+        onTriggered: if (!dock.mouseInside && !dock.fileDrag && !dock.popupHover && !dock.menuOpen && !dock.holdOpen && dock.dragKey === "") dock.hoverOpen = false
     }
 
     Timer {
@@ -316,7 +420,7 @@ PanelWindow {
         interval: 3000
         onTriggered: {
             dock.holdOpen = false;
-            if (dock.hoverOpen && !dock.mouseInside && !dock.popupHover) hideTimer.restart();
+            if (dock.hoverOpen && !dock.mouseInside && !dock.fileDrag && !dock.popupHover && !dock.menuOpen) hideTimer.restart();
         }
     }
 
@@ -335,7 +439,7 @@ PanelWindow {
             if (raw === "") { dock.pinned = []; return; }
             try {
                 const v = JSON.parse(raw);
-                dock.pinned = Array.isArray(v) ? v.filter(k => typeof k === "string" && k !== "") : [];
+                dock.pinned = Array.isArray(v) ? dock.grouped(v.filter(k => typeof k === "string" && k !== "")) : [];
             } catch (e) {
                 console.warn("AppDock: cannot parse " + path + ": " + e);
             }
@@ -381,10 +485,35 @@ PanelWindow {
         id: contentRoot
         anchors.fill: parent
 
-        property real magnify: ((dock.mouseInside || dock.popupHover) && dock.revealed) ? 1 : 0
+        property real magnify: ((dock.mouseInside || dock.popupHover || dock.menuOpen) && dock.revealed) ? 1 : 0
         Behavior on magnify { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
 
         HoverHandler { id: hover }
+
+        // Always answers "copy", so the app the files come from never moves them.
+        DropArea {
+            id: fileDrop
+            anchors.fill: parent
+            onEntered: drag => {
+                const paths = dock.filePaths(drag.urls);
+                if (paths.length === 0) {
+                    drag.accepted = false;
+                    return;
+                }
+                drag.accept(Qt.CopyAction);
+                dock.previewDrop(paths, drag.x - width / 2);
+            }
+            onPositionChanged: drag => {
+                drag.accept(Qt.CopyAction);
+                dock.previewDrop(dock.dropFiles, drag.x - width / 2);
+            }
+            onExited: dock.endDrop(false)
+            onDropped: drop => {
+                drop.accept(Qt.CopyAction);
+                dock.previewDrop(dock.dropFiles, drop.x - width / 2);
+                dock.endDrop(true);
+            }
+        }
 
         // Input area while the dock is shown: the dock, the gap below it, and the
         // room above it that magnified icons grow into while hovered.
@@ -392,7 +521,7 @@ PanelWindow {
             id: hitArea
             x: dockBg.x
             width: dockBg.width
-            height: dock.edgeGap + dock.dockHeight + ((dock.mouseInside || dock.popupHover) ? dock.maxIconSize - dock.iconSize : 0)
+            height: dock.edgeGap + dock.dockHeight + ((dock.mouseInside || dock.popupHover || dock.menuOpen) ? dock.maxIconSize - dock.iconSize : 0)
             anchors.bottom: parent.bottom
         }
 
