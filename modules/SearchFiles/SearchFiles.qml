@@ -50,6 +50,17 @@ Scope {
     // Backend Search Engine instance
     SearchEngine {
         id: engine
+        onReplaced: {
+            root.selectedIndex = 0;
+            root.lastPointer = null;
+        }
+    }
+
+    // Selects a row only when the mouse really moved, not when a new row appears under it.
+    property var lastPointer: null
+    function pointAt(index, p) {
+        if (lastPointer !== null && (p.x !== lastPointer.x || p.y !== lastPointer.y)) selectedIndex = index;
+        lastPointer = p;
     }
 
     Process {
@@ -91,6 +102,33 @@ Scope {
 
             MouseArea {
                 anchors.fill: parent
+            }
+
+            // Progress line on the bottom edge: the lowest 3 px of a card-shaped rectangle, so it
+            // follows the rounded corners.
+            Item {
+                id: progressBar
+                property real shown: engine.progress
+                Behavior on shown {
+                    enabled: engine.progress > 0
+                    NumberAnimation { duration: 250; easing.type: Easing.OutCubic }
+                }
+                anchors.left: parent.left
+                anchors.bottom: parent.bottom
+                width: parent.width * shown
+                height: 3
+                clip: true
+                opacity: engine.isSearching ? 1 : 0
+                Behavior on opacity { NumberAnimation { duration: 400 } }
+
+                Rectangle {
+                    anchors.left: parent.left
+                    anchors.bottom: parent.bottom
+                    width: cardRect.width
+                    height: cardRect.height
+                    radius: cardRect.radius
+                    color: root.accentColor
+                }
             }
 
             Column {
@@ -137,7 +175,7 @@ Scope {
                         }
 
                         Keys.onDownPressed: {
-                            if (root.selectedIndex < engine.results.length - 1) {
+                            if (root.selectedIndex < engine.results.count - 1) {
                                 root.selectedIndex++;
                                 resultView.positionViewAtIndex(root.selectedIndex, ListView.Contain);
                             }
@@ -151,8 +189,8 @@ Scope {
                         }
 
                         Keys.onReturnPressed: {
-                            if (engine.results.length > 0 && engine.results[root.selectedIndex]) {
-                                root.openFile(engine.results[root.selectedIndex].path);
+                            if (root.selectedIndex < engine.results.count) {
+                                root.openFile(engine.results.get(root.selectedIndex).path);
                             }
                         }
 
@@ -160,7 +198,11 @@ Scope {
                     }
 
                     Text {
-                        text: engine.isSearching ? "Searching..." : (engine.results.length > 0 ? engine.results.length + " items" : "")
+                        text: {
+                            const n = engine.stale ? 0 : engine.results.count;
+                            const items = n > 0 ? n + " items" : "";
+                            return engine.isSearching ? ("Searching... " + items).trim() : items;
+                        }
                         color: root.subTextColor
                         font.pixelSize: 11
                     }
@@ -308,22 +350,22 @@ Scope {
                     width: parent.width
                     height: 1
                     color: root.borderColor
-                    visible: engine.results.length > 0
+                    visible: engine.results.count > 0
                 }
 
                 // Results list
                 ListView {
                     id: resultView
                     width: parent.width
-                    height: Math.min(engine.results.length * 44, 350)
+                    height: Math.min(engine.results.count * 44, 350)
                     clip: true
                     spacing: 4
-                    visible: engine.results.length > 0
+                    visible: engine.results.count > 0
                     model: engine.results
 
                     delegate: Rectangle {
                         id: itemCard
-                        required property var modelData
+                        required property string path
                         required property int index
 
                         width: resultView.width
@@ -339,8 +381,8 @@ Scope {
 
                             Text {
                                 text: {
-                                    const parts = itemCard.modelData.path.split("/");
-                                    return parts[parts.length - 1] || itemCard.modelData.path;
+                                    const parts = itemCard.path.split("/");
+                                    return parts[parts.length - 1] || itemCard.path;
                                 }
                                 color: (root.selectedIndex === index) ? root.textColor : "#b8bed3"
                                 font.pixelSize: 13
@@ -351,7 +393,7 @@ Scope {
 
                             Text {
                                 Layout.fillWidth: true
-                                text: itemCard.modelData.path
+                                text: itemCard.path
                                 color: root.subTextColor
                                 opacity: 0.65
                                 font.pixelSize: 11
@@ -363,8 +405,9 @@ Scope {
                             anchors.fill: parent
                             hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
-                            onEntered: root.selectedIndex = itemCard.index
-                            onClicked: root.openFile(itemCard.modelData.path)
+                            onEntered: root.pointAt(itemCard.index, mapToItem(null, mouseX, mouseY))
+                            onPositionChanged: mouse => root.pointAt(itemCard.index, mapToItem(null, mouse.x, mouse.y))
+                            onClicked: root.openFile(itemCard.path)
                         }
                     }
                 }
